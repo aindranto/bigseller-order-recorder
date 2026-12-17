@@ -121,6 +121,12 @@ Struktur proyek:
 - `tests/` uji lokal parser, logika inti, sinkron, antarmuka, dan Apps Script.
 - `docs/panduan-pemasangan.md` panduan memperbarui versi yang sudah terpasang.
 
+## Dibantu Muse AI
+
+Extension ini dibangun bertahap dibantu [Muse AI](https://muse.ai), dari analisa, blueprint, parser, Apps Script, sampai perbaikan bug lapangan. Keputusan produk dan uji di akun asli tetap di tangan pemilik akun.
+
+Muse AI juga bisa memandu pemasangan dan perawatan extension ini: menyiapkan Sheet dan Apps Script, memeriksa pengaturan dari tangkapan layar, mengganti `Kode.gs` dan menaikkan deployment, memeriksa hasil sinkron, dan mendiagnosis pesan error. Contoh perintah siap salin dan aturan amannya ada di [docs/tutorial-dibantu-muse-ai.md](docs/tutorial-dibantu-muse-ai.md).
+
 ## Lisensi
 
 MIT. Lihat berkas [LICENSE](LICENSE).
