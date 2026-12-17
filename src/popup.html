@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <title>Pencatat Order BigSeller</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <main class="popup">
+    <h1>Pencatat Order BigSeller</h1>
+    <p class="sub">Order dicatat ke tab akun di Google Sheet. Read-only terhadap order.</p>
+    <section class="card">
+      <div class="row"><span class="label">Tab akun</span><span class="value" id="accountTab">Belum diatur</span></div>
+      <div class="row"><span class="label">Rentang tanggal bayar</span><span class="value" id="dateRange">-</span></div>
+      <div class="row"><span class="label">Cek terakhir</span><span class="value" id="lastCheck">Belum ada</span></div>
+      <div class="row"><span class="label">Order terbaca</span><span class="value" id="readCount">-</span></div>
+      <div class="row"><span class="label">Baris ditambah / diperbarui</span><span class="value" id="recordedCount">-</span></div>
+      <p class="message" id="message">Status belum tersedia.</p>
+      <p class="message warning" id="warning" hidden></p>
+      <p class="message warning" id="withoutReload" hidden>Tab sedang aktif dipakai, hasil baca tanpa muat ulang halaman.</p>
+      <p class="message" id="syncRunning" hidden>Sinkron rentang sedang berjalan. Rincian hasil ada di Pengaturan.</p>
+    </section>
+    <div class="actions">
+      <button id="checkNow" type="button">Cek sekarang</button>
+      <button id="syncNow" type="button" class="secondary">Sinkron rentang</button>
+      <button id="openOptions" type="button" class="secondary">Pengaturan</button>
+    </div>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "description": "Extension Chrome yang mencatat order BigSeller semua status ke Google Sheet lewat Apps Script, satu tab per akun.",
+  "name": "bigseller-order-recorder",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "version": "0.2.6",
+  "license": "MIT",
+  "author": "Agung Indra Oktoverianto"
+}

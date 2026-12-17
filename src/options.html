@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <title>Pengaturan Pencatat Order BigSeller</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <main class="options">
+    <h1>Pengaturan Pencatat Order BigSeller</h1>
+    <p class="sub">Satu profil Chrome untuk satu akun BigSeller. Order akun ini dicatat ke tabnya sendiri di dokumen Google Sheet utama. Read-only terhadap order, tidak ada tombol order yang diklik.</p>
+
+    <section class="card">
+      <label class="field">
+        <span>Nama tab akun</span>
+        <input id="accountTab" type="text" placeholder="BrandA" autocomplete="off">
+        <small>Nama tab tujuan di dokumen utama untuk akun profil ini, misalnya BrandA atau BrandB. Tab Rekap Semua Akun terlarang karena itu tab rumus baca saja. Pastikan nama ini cocok dengan akun BigSeller yang login di profil ini.</small>
+      </label>
+      <div class="grid2">
+        <label class="field">
+          <span>Tanggal mulai dicatat</span>
+          <input id="dateStart" type="date">
+          <small>Order dibayar sebelum tanggal ini tidak dicatat. Contoh 1 Desember 2026.</small>
+        </label>
+        <label class="field">
+          <span>Tanggal akhir dicatat</span>
+          <input id="dateEnd" type="date">
+          <small>Kosongkan untuk sampai yang terbaru.</small>
+        </label>
+      </div>
+      <p class="message warning" id="rangeWarning" hidden></p>
+      <label class="field">
+        <span>Alamat Apps Script</span>
+        <input id="appsScriptUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
+        <small>Alamat web app Apps Script dokumen utama. Semua profil memakai alamat yang sama.</small>
+      </label>
+      <label class="field">
+        <span>Token</span>
+        <input id="token" type="password" autocomplete="off">
+        <small>Token yang sama dengan TOKEN di Script Properties Apps Script dokumen utama. Token hanya tersimpan di Chrome ini.</small>
+      </label>
+      <div class="grid2">
+        <label class="field">
+          <span>Interval cek (menit)</span>
+          <input id="intervalMinutes" type="number" min="1" max="60" step="1">
+        </label>
+        <label class="field">
+          <span>Jam aktif mulai (WIB)</span>
+          <input id="activeStart" type="time">
+        </label>
+        <label class="field">
+          <span>Jam aktif selesai (WIB)</span>
+          <input id="activeEnd" type="time">
+        </label>
+      </div>
+      <div class="actions">
+        <button id="save" type="button">Simpan</button>
+        <button id="testConnection" type="button" class="secondary">Uji koneksi</button>
+      </div>
+      <p class="message" id="settingsMessage"></p>
+    </section>
+
+    <section class="card">
+      <h1>Pantauan All Orders</h1>
+      <p class="message">Cek berkala dan tombol Cek sekarang membaca tab All Orders yang terbuka, bukan tab status new. Buka halaman All Orders di profil ini dan pin tabnya. Extension membaca order terbaru semua status dari jendela awal daftar, mencatat order segar, dan memperbarui status order belakangan. Tab baru tidak dibuka diam-diam bila tab All Orders tidak ada.</p>
+    </section>
+
+    <section class="card">
+      <h1>Sinkron rentang</h1>
+      <p class="message">Membaca halaman semua order di tab khusus, semua status, lalu mencatat atau memperbarui order yang tanggal bayarnya masuk rentang di atas. Order tanpa tanggal bayar tidak dicatat. Daftar digulir otomatis dan tombol Next Page diklik bila halaman berikutnya masih dalam rentang. Tidak ada tombol order yang diklik dan tidak ada notifikasi per order lama.</p>
+      <div class="actions">
+        <button id="syncRange" type="button">Sinkron rentang sekarang</button>
+      </div>
+      <p class="message" id="syncState">Sinkron terakhir: belum pernah.</p>
+      <p class="message" id="syncMessage"></p>
+    </section>
+
+    <section class="card">
+      <h1>Rincian cek terakhir</h1>
+      <p class="message">Popup hanya menampilkan ringkasan. Peringatan lengkap cek berkala dan order yang dilewati tampil di sini.</p>
+      <p class="message" id="checkDetail">Belum ada cek.</p>
+    </section>
+
+    <section class="card">
+      <h1>Ekspor struktur DOM tersanitasi</h1>
+      <p class="message">Untuk memverifikasi bentuk halaman dan mengunci selector. Ekspor hanya berisi kerangka elemen dan teks jangkar aman. Username pembeli, nama penerima, dan wilayah tidak ikut.</p>
+      <div class="actions">
+        <button id="exportSanitized" type="button" class="secondary">Ekspor dari tab pantauan</button>
+      </div>
+      <p class="message" id="exportMessage"></p>
+    </section>
+  </main>
+  <script src="core.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

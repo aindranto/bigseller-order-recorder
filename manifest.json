@@ -1,0 +1,48 @@
+{
+  "action": {
+    "default_icon": {
+      "128": "icons/icon128.png",
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    },
+    "default_popup": "src/popup.html",
+    "default_title": "Pencatat Order BigSeller"
+  },
+  "background": {
+    "service_worker": "src/service-worker.js"
+  },
+  "content_scripts": [
+    {
+      "js": [
+        "src/selectors.js",
+        "src/parser.js",
+        "src/sync.js",
+        "src/content.js"
+      ],
+      "matches": [
+        "https://www.bigseller.com/web/order/index.htm*"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "description": "Mencatat order BigSeller semua status ke tab akun di Google Sheet lewat Apps Script, dengan rentang tanggal bayar yang bisa diatur.",
+  "host_permissions": [
+    "https://www.bigseller.com/*",
+    "https://script.google.com/*",
+    "https://script.googleusercontent.com/*"
+  ],
+  "icons": {
+    "128": "icons/icon128.png",
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png"
+  },
+  "manifest_version": 3,
+  "name": "Pencatat Order BigSeller",
+  "options_page": "src/options.html",
+  "permissions": [
+    "storage",
+    "alarms",
+    "notifications"
+  ],
+  "version": "0.2.6"
+}
