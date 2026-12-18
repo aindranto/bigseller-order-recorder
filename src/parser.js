@@ -31,6 +31,12 @@
  *   produk, SKU tampil telanjang tanpa label dan dominan angka murni,
  *   diikuti varian, Unit Price, lalu qty. SKU telanjang dikenali dari
  *   konteks Unit Price dan qty di dekatnya, nama produk boleh kosong.
+ * - SKU bisa angka pendek 3 sampai 4 digit atau huruf kapital semua
+ *   tanpa angka (temuan 18 Desember 2026). Bentuk lemah itu hanya
+ *   diterima di posisi SKU persis sebelum Unit Price dengan qty item
+ *   terbaca di dekatnya. Order tanpa Paid disaring keluar sebelum
+ *   validasi kelengkapan pada mode allowMissingPaid, jadi order
+ *   belum dibayar tidak dilaporkan tidak lengkap.
  * - Antarmuka bisa Bahasa Indonesia atau Inggris, dan bisa berubah
  *   sendiri sesudah Chrome dibuka lagi (temuan 17 Desember 2026
  *   malam). Header kolom, label harga, label waktu, status, dan
@@ -495,6 +501,13 @@
     if (!line || line.length > 20) return 0;
     if (!/^[A-Za-z0-9]+(?: [A-Za-z0-9]+){1,2}$/.test(line)) return 0;
     if (!/[A-Za-z]/.test(line) || !/\d/.test(line)) return 0;
+    // Pola terbukti "ABC 2KV": ada token yang mencampur huruf dan
+    // angka. Tanpa syarat ini varian seperti "Tablet 11 inci" ikut
+    // tertangkap sebagai SKU berspasi.
+    var hasMixedToken = line.split(' ').some(function (token) {
+      return /[A-Za-z]/.test(token) && /\d/.test(token);
+    });
+    if (!hasMixedToken) return 0;
     var tokens = line.split(' ');
     for (var i = 0; i < tokens.length; i++) {
       if (tokens[i].length > 8) return 0;
@@ -502,6 +515,36 @@
     if (isShippingLine(line)) return 0;
     if (MARKETPLACES.indexOf(line) !== -1) return 0;
     return 45;
+  }
+
+  /*
+   * Skor SKU bentuk lemah (temuan lapangan 18 Desember 2026): angka
+   * pendek 3 sampai 4 digit dan huruf kapital semua tanpa angka.
+   * Bentuk ini di luar konteks tidak bisa dibedakan dari varian,
+   * ukuran, atau kata biasa, jadi pemakai hanya menerimanya di
+   * posisi SKU persis, satu atau dua baris sebelum Unit Price, dan
+   * hanya bila qty item terbaca di dekat Unit Price itu. Nama
+   * kurir, marketplace, status, dan kata varian lazim ditolak.
+   * Huruf kecil atau campuran tidak diterima: varian tampil begitu,
+   * SKU huruf semua yang terbukti kapital semua.
+   */
+  var VARIANT_WORDS = [
+    'DEFAULT', 'BLACK', 'WHITE', 'HITAM', 'PUTIH', 'MERAH', 'BIRU',
+    'HIJAU', 'KUNING', 'PINK', 'GREY', 'GRAY', 'SILVER', 'GOLD',
+    'BLUE', 'RED', 'GREEN', 'YELLOW', 'PURPLE', 'ORANGE', 'BROWN',
+    'PREPAID', 'NEW', 'SHIPPED', 'COMPLETED', 'CANCELED', 'CANCELLED',
+    'UNPAID', 'PENDING', 'PROCESSED'
+  ];
+  function weakSkuScore(line) {
+    if (!line) return 0;
+    if (/^\d{3,4}$/.test(line)) return 42;
+    if (!/^[A-Z]{4,20}$/.test(line)) return 0;
+    if (VARIANT_WORDS.indexOf(line) !== -1) return 0;
+    if (isShippingLine(line)) return 0;
+    if (MARKETPLACES.some(function (name) {
+      return name.toUpperCase() === line;
+    })) return 0;
+    return 42;
   }
 
   function isItemBoundaryLine(line) {
@@ -569,12 +612,22 @@
       var labeledNearby = found.some(function (entry) {
         return entry.index < u && entry.index > lastUnitPriceIndex;
       });
+      var previousUnitPriceIndex = lastUnitPriceIndex;
       lastUnitPriceIndex = u;
       if (labeledNearby) continue;
       var qtyNearby = false;
       for (var q = u + 1; q < Math.min(u + 7, sectionEnd); q++) {
         if (isQtyLine(lines[q])) { qtyNearby = true; break; }
         if (UNIT_PRICE_RE.test(lines[q])) break;
+      }
+      // Qty juga bisa tampil sebelum SKU, di kanan atas sel item
+      // sesudah nama produk. Cari mundur sampai Unit Price item
+      // sebelumnya atau batas item, jangan menyeberang ke item lain.
+      if (!qtyNearby) {
+        for (var b = u - 1; b > previousUnitPriceIndex && b >= sectionStart; b--) {
+          if (isQtyLine(lines[b])) { qtyNearby = true; break; }
+          if (isItemBoundaryLine(lines[b])) break;
+        }
       }
       var best = null;
       for (var d = 1; d <= 4; d++) {
@@ -585,6 +638,21 @@
             isItemBoundaryLine(line)) break;
         var score = bareSkuScore(line);
         if (!score && d <= 2) score = spacedSkuScore(line);
+        // SKU bentuk lemah hanya di posisi SKU persis dan hanya
+        // dengan qty item terbaca. Di dua baris sebelum Unit Price
+        // posisinya di antara nama produk atau qty dan varian. Di
+        // satu baris sebelum Unit Price posisinya di antara nama
+        // produk atau qty dan Unit Price, kecuali baris di atasnya
+        // sendiri berbentuk SKU: maka kandidat ini lebih mungkin
+        // varian dan SKU sebenarnya adalah baris di atasnya.
+        if (!score && d <= 2 && qtyNearby) {
+          var above = index > sectionStart ? lines[index - 1] : '';
+          var aboveIsSkuLike = bareSkuScore(above) || weakSkuScore(above) ||
+            spacedSkuScore(above);
+          if (d === 2 || !aboveIsSkuLike) {
+            score = weakSkuScore(line);
+          }
+        }
         if (!score) continue;
         score += positionBonus[d];
         if (!best || score > best.score) {
@@ -899,6 +967,18 @@
 
     order.items = parseItems(lines);
     order.orderValue = orderValueInLines(lines);
+
+    // Order tanpa Paid pada mode allowMissingPaid adalah order belum
+    // terbayar atau batal sebelum bayar. Order seperti itu memang
+    // tidak dicatat dan disaring keluar berdasarkan ketiadaan tanggal
+    // bayar, jadi kembalikan apa adanya sebelum validasi kelengkapan:
+    // SKU gabungan atau qty yang tidak terbaca pada order belum
+    // bayar tidak boleh memicu laporan tidak lengkap. Order terbayar
+    // yang tidak lengkap tetap divalidasi dan dilaporkan di bawah.
+    if (!order.paidAt && opts.allowMissingPaid) {
+      order.priceWarnings = [];
+      return order;
+    }
 
     // Harga yang tidak terbaca tidak menggagalkan cek. Kolomnya kosong
     // di Sheet dan peringatan ini ikut hasil baca supaya bisa ditelusuri.

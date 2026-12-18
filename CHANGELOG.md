@@ -1,5 +1,12 @@
 # Catatan Versi
 
+## 0.2.7, 18 Desember 2026
+
+- SKU angka pendek dan SKU huruf kapital semua sekarang terbaca. Temuan lapangan: dua order terbayar dilewati karena tidak lengkap, kurang item. Akarnya skor SKU telanjang menolak angka di bawah 5 digit dan menolak token tanpa angka sama sekali, jadi SKU 4 digit dan SKU huruf semua tidak pernah dikenali walau posisinya persis di antara nama produk, varian, dan Unit Price.
+- Bentuk lemah itu hanya diterima di posisi SKU persis, satu atau dua baris sebelum Unit Price, dan hanya bila qty item terbaca di dekatnya, termasuk qty yang tampil sebelum SKU di kanan atas sel item. Nama kurir, marketplace, status, dan kata varian lazim tetap ditolak, dan varian di bawah SKU tidak mengalahkannya. SKU berspasi juga diperketat: harus ada token yang mencampur huruf dan angka seperti pola terbukti, supaya varian berbentuk kata dan angka terpisah tidak tertangkap.
+- Order tanpa Paid, misalnya belum dibayar atau batal sebelum bayar, sekarang disaring keluar sebelum validasi kelengkapan dan tidak lagi dilaporkan tidak lengkap. Sebelumnya order batal sebelum bayar ber-SKU gabungan ikut masuk daftar dilewati dan memicu peringatan, padahal memang tidak dicatat karena tidak ada tanggal bayar. Order terbayar yang sungguhan tidak lengkap tetap dilaporkan.
+- Apps Script tidak berubah. Memperbarui cukup menimpa folder extension dan memuat ulang sampai terbaca 0.2.7, tanpa ganti Kode.gs dan tanpa deploy ulang. Sesudah itu tekan Cek sekarang atau sinkron rentang supaya order terbayar yang sebelumnya terlewat tercatat.
+
 ## 0.2.6, 17 Desember 2026
 
 - Tab akun sekarang diurutkan otomatis berdasarkan Tanggal Bayar menurun lalu Jam Bayar menurun, terbaru di atas, sesudah setiap kiriman pencatatan selesai dan pada setupSheet. Temuan lapangan: urutan daftar BigSeller mengikuti waktu order dibuat, sehingga order yang dibuat tanggal sebelumnya tetapi baru dibayar hari ini menyisip tidak urut tanggal bayar di tab akun. Tab Rekap Semua Akun sebelumnya sudah urut dari rumusnya, sekarang tab akun ikut urut.

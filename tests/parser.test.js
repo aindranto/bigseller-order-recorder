@@ -743,3 +743,84 @@ test('antarmuka Indonesia: order terbayar label Dibayar terbaca, belum bayar ter
     unitPrice: 150000
   });
 });
+
+test('SKU angka pendek dan huruf semua terbaca, batal sebelum bayar diam', () => {
+  // Bentuk sel item temuan lapangan 18 Des 2026, semua sintetis.
+  // Sebelumnya ketiga order ini dilewati karena tidak lengkap.
+  const lines = fixtureLines('order-sku-pendek-huruf.html');
+  const blocks = parser.segmentLinesByBsMarker(lines);
+  assert.equal(blocks.length, 3);
+  const parsed = blocks.map((block) =>
+    parser.parseOrderBlockSafe(block, { allowMissingPaid: true }));
+
+  // Tidak ada yang masuk daftar tidak lengkap.
+  assert.deepEqual(parsed.map((entry) => entry.skipped), [null, null, null]);
+
+  assert.deepEqual(parsed[0].order.items, [{
+    sku: '1234',
+    productName: 'Produk Contoh Pelindung Layar Tablet',
+    variant: 'Tablet Air11/Tablet10.9"',
+    qty: 1,
+    unitPrice: 100000
+  }]);
+  assert.equal(parsed[0].order.systemStatus, 'New');
+
+  assert.deepEqual(parsed[1].order.items, [{
+    sku: 'ABCDEFGHJK',
+    productName: 'Produk Contoh Powerbank Cepat',
+    variant: 'Black',
+    qty: 1,
+    unitPrice: 200000
+  }]);
+  assert.equal(parsed[1].order.systemStatus, 'Shipped');
+
+  // Batal sebelum bayar: tanpa Paid, disaring keluar berdasarkan
+  // ketiadaan tanggal bayar, bukan dilaporkan tidak lengkap walau
+  // SKU gabungannya tidak terbaca sebagai item.
+  assert.equal(parsed[2].order.paidAt, '');
+  assert.equal(parsed[2].order.systemStatus, 'Canceled');
+  assert.deepEqual(parsed[2].order.priceWarnings, []);
+});
+
+test('SKU bentuk lemah hanya diterima dengan konteks qty dan Unit Price', () => {
+  const base = [
+    'BS00SYN000910', 'Shopee: Toko Sintetis', 'Item details:',
+    'Produk Contoh Pelindung Layar Tablet', '×1'
+  ];
+  const tail = [
+    'Akhir Item details', 'SYNTHETIC12363',
+    'Paid 18 Dec 2026 10:00', 'Shopee-ID-SPX Hemat',
+    'Awaiting Shipment', 'New'
+  ];
+
+  // Tanpa varian, SKU huruf semua persis sebelum Unit Price.
+  const tanpaVarian = parser.parseOrderBlock(base.concat([
+    'ABCDEFGHJK', 'Unit Price: IDR 100,000'
+  ], tail));
+  assert.equal(tanpaVarian.items[0].sku, 'ABCDEFGHJK');
+  assert.equal(tanpaVarian.items[0].variant, '');
+
+  // Varian kapital semua di bawah SKU tidak mengalahkan SKU.
+  const varianKapital = parser.parseOrderBlock(base.concat([
+    'ABCDEFGHJK', 'NAVY', 'Unit Price: IDR 100,000'
+  ], tail));
+  assert.equal(varianKapital.items[0].sku, 'ABCDEFGHJK');
+  assert.equal(varianKapital.items[0].variant, 'NAVY');
+
+  // Tanpa qty item terbaca, token lemah tidak ditangkap dan order
+  // terbayar tetap dilaporkan tidak lengkap.
+  const tanpaQty = parser.parseOrderBlockSafe([
+    'BS00SYN000911', 'Shopee: Toko Sintetis', 'Item details:',
+    'Produk Contoh Pelindung Layar Tablet',
+    '1234', 'Tablet Air11/Tablet10.9"', 'Unit Price: IDR 100,000'
+  ].concat(tail), { allowMissingPaid: true });
+  assert.equal(tanpaQty.order, null);
+  assert.match(tanpaQty.skipped.reason, /kurang: item/);
+
+  // Kata varian lazim kapital semua bukan SKU.
+  const kataVarian = parser.parseOrderBlockSafe(base.concat([
+    'DEFAULT', 'Unit Price: IDR 100,000'
+  ], tail), { allowMissingPaid: true });
+  assert.equal(kataVarian.order, null);
+  assert.match(kataVarian.skipped.reason, /kurang: item/);
+});

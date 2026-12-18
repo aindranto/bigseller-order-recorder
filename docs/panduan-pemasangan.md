@@ -1,27 +1,26 @@
-# Panduan Pemasangan Pencatat Order BigSeller 0.2.6
+# Panduan Pemasangan Pencatat Order BigSeller 0.2.7
 
-Versi 0.2.6 mengurutkan tab akun otomatis berdasarkan tanggal dan jam bayar.
+Versi 0.2.7 memperbaiki tiga order yang dilewati karena tidak lengkap.
 
-- Temuan lapangan 17 Desember 2026 malam: di tab akun ada tanggal dan jam yang tidak urut. Penyebabnya urutan daftar BigSeller mengikuti waktu order dibuat, bukan waktu bayar. Order yang dibuat tanggal sebelumnya tetapi baru dibayar hari ini menyisip di antara order tanggal sebelumnya. Datanya benar, hanya urutan barisnya mengikuti BigSeller.
-- Sekarang Apps Script mengurutkan baris data tab akun berdasarkan Tanggal Bayar menurun lalu Jam Bayar menurun, terbaru di atas, sesudah setiap kiriman pencatatan selesai. setupSheet juga mengurutkan tab akun yang sudah ada, jadi baris lama langsung rapi.
-- Header tidak ikut terurut, baris kosong di bawah data tidak naik, isi baris dan kunci dobel tidak berubah. Pengurutan aman diulang dan tidak membuat baris dobel.
-- Tab Rekap Semua Akun tidak berubah, rumusnya sudah urut tanggal dan jam bayar sejak sebelumnya.
+- Order terbayar ber-SKU angka pendek, misalnya 4 digit, sekarang terbaca. Sebelumnya parser hanya menerima SKU angka minimal 5 digit.
+- Order terbayar ber-SKU huruf kapital semua tanpa angka sekarang terbaca. Sebelumnya parser mewajibkan SKU memuat angka.
+- Kedua bentuk itu hanya diterima di posisi SKU persis di sel item, satu atau dua baris sebelum Unit Price, dan hanya bila qty item terbaca di dekatnya. Nama kurir, marketplace, status, dan kata varian lazim tetap ditolak.
+- Order belum dibayar atau batal sebelum bayar tidak lagi dilaporkan tidak lengkap. Order seperti itu memang tidak dicatat karena tidak ada tanggal bayar, sekarang dilewati diam-diam tanpa peringatan. Order terbayar yang sungguhan tidak lengkap tetap dilaporkan.
 
-Perubahan versi ini hanya Apps Script. Extension tidak perlu diupdate dari 0.2.5. Alamat /exec dan token tetap sama, pengaturan extension tidak perlu diubah.
+Apps Script tidak berubah. Kode.gs, deployment, alamat /exec, token, dan pengaturan extension tidak perlu diubah.
 
-## Ganti Apps Script
+## Perbarui extension
 
-Lakukan satu kali di dokumen Sheet utama, dari perangkat yang akun Googlenya benar.
+Lakukan di tiap profil Chrome yang memakai extension ini.
 
-1. Buka dokumen Sheet utama, lalu Extensions, Apps Script.
-2. Ganti seluruh isi Kode.gs dengan apps-script/Code.gs dari paket 0.2.6, lalu simpan. Pastikan tidak ada error sintaks. Token di Script Properties tidak dibuka dan tidak diubah.
-3. Jalankan fungsi setupSheet satu kali. Baris lama di semua tab akun langsung terurut tanggal dan jam bayar menurun. Bila Google meminta otorisasi, setujui sendiri.
-4. Buka Deploy, Manage deployments, naikkan deployment Web app yang sudah ada ke versi baru. Jangan buat deployment baru. Execute as dan Who has access tidak diubah, alamat /exec tetap sama.
+1. Timpa folder extension yang terpasang dengan isi paket 0.2.7, atau ekstrak paket ke folder yang sama seperti pemasangan sebelumnya.
+2. Buka `chrome://extensions`, lalu muat ulang extension Pencatat Order BigSeller sampai terbaca versi 0.2.7.
+3. Pastikan tiga sakelar akses situs tetap menyala: `www.bigseller.com`, `script.google.com`, dan `script.googleusercontent.com`.
 
 ## Uji
 
-1. Buka tab akun yang sebelumnya tidak urut. Barisnya sekarang urut Tanggal Bayar lalu Jam Bayar menurun, terbaru di atas, dan order telat bayar pindah ke posisi tanggal bayarnya.
-2. Tekan Cek sekarang atau tunggu cek berkala berikutnya. Pencatatan berikutnya tetap urut tanpa perlu mengurutkan manual.
-3. Jumlah baris dan isi order tidak berubah, hanya urutannya. Bila ada baris yang hilang atau dobel, catat nomor ordernya untuk diperiksa.
+1. Buka tab All Orders yang dipin, pastikan daftar order tampil dan sesi masih login.
+2. Tekan Cek sekarang, atau jalankan Sinkron rentang untuk rentang tanggal yang mencakup order yang sebelumnya terlewat. Order terbayar ber-SKU angka pendek dan huruf semua harus tercatat, dan order belum dibayar atau batal sebelum bayar tidak lagi muncul di daftar dilewati.
+3. Periksa tab akun di Sheet: baris order yang sebelumnya terlewat sekarang ada, nama produk dan varian terisi, harga dan nilai order angka, tidak ada baris dobel. Sinkron ulang rentang yang sama harus menghasilkan 0 ditambah dan sisanya diperbarui.
 
 Read-only terhadap order tetap berlaku. Satu-satunya klik sintetis adalah tombol Next Page atau Halaman Berikutnya yang dikenali pasti pada sinkron rentang. Tidak ada klik Pack, Kemas, Process, Print, Void, Cancel, Sync, atau checkbox. Data pembeli tidak dibaca dan tidak dicatat.

@@ -102,7 +102,7 @@ Kode Apps Script tidak perlu diubah untuk akun baru.
 
 - Parser membaca **tampilan** daftar order BigSeller, bukan API resmi. Kalau BigSeller mengubah tampilan, tata letak, atau labelnya, extension bisa perlu penyesuaian. Tata letak tampilan juga bisa berbeda antar akun, jadi uji dulu di satu akun dengan rentang pendek sebelum sinkron penuh dan sebelum menambah akun lain.
 - Daftar All Orders hanya memuat order **90 hari terakhir**. Order lebih tua pindah ke Order History yang belum didukung versi ini, jadi rentang tanggal dibatasi 90 hari.
-- Order tanpa tanggal bayar, misalnya belum dibayar atau batal sebelum dibayar, tidak dicatat. Order batal sesudah dibayar dicatat dengan statusnya.
+- Order tanpa tanggal bayar, misalnya belum dibayar atau batal sebelum dibayar, tidak dicatat dan dilewati diam-diam tanpa peringatan tidak lengkap. Order batal sesudah dibayar dicatat dengan statusnya. SKU angka pendek dan SKU huruf kapital semua terbaca dari konteks sel itemnya.
 - Nama produk hanya tercatat bila Product Title aktif di akun itu. Bila tidak tampil, kolomnya kosong dan tidak dikarang dari varian atau nama kurir.
 - Cek berkala hanya berjalan selama Chrome terbuka dan tab All Orders ada. Ini bukan layanan latar yang berjalan saat komputer mati.
 
