@@ -1100,7 +1100,7 @@ test('qty menyatu, varian duplikat, nama terpotong: SKU huruf berstrip terbaca',
     qty: 2,
     unitPrice: 150000
   }]);
-  assert.equal(parser.PARSER_VERSION, '0.2.10');
+  assert.equal(parser.PARSER_VERSION, '0.2.11');
 });
 
 test('qty menyatu di baris SKU dan varian dikenali, teks dibersihkan', () => {
@@ -1170,4 +1170,64 @@ test('SKU lemah jarak tiga hanya diterima bila varian terduplikasi', () => {
   ].concat(tail));
   assert.equal(terpotong.items[0].qty, 1);
   assert.equal(terpotong.items[0].productName, '');
+});
+
+
+test('qty paling akhir sesudah diskon: urutan sel asli terbaca, multi-item tidak tertukar', () => {
+  // Urutan teks hasil analisa langsung tab All Orders 21 Des 2026.
+  // Qty berada sesudah dua baris diskon yang label, titik dua, dan
+  // jumlahnya terpisah baris, jadi jaraknya dari Unit Price
+  // melewati batas pencarian lama.
+  const lines = fixtureLines('order-qty-akhir-sel.html');
+  const blocks = parser.segmentLinesByBsMarker(lines);
+  assert.equal(blocks.length, 1);
+  const parsed = parser.parseOrderBlockSafe(blocks[0], { allowMissingPaid: true });
+  assert.equal(parsed.skipped, null);
+  assert.deepEqual(parsed.order.items, [
+    {
+      sku: 'ABC-DE-FGH',
+      productName: 'Produk Contoh Pelindung Ponsel Ukuran Besar - ABC-DE-FGH',
+      variant: 'Ukuran Ponsel 13/14/15',
+      qty: 2,
+      unitPrice: 150000
+    },
+    {
+      sku: 'JKL-MN-OPQ',
+      productName: 'Produk Contoh Pelindung Tablet Ukuran Besar - JKL-MN-OPQ',
+      variant: 'Ukuran Tablet 11/10.9',
+      qty: 3,
+      unitPrice: 200000
+    }
+  ]);
+  assert.equal(parsed.order.orderValue, 690000);
+});
+
+test('qty akhir item sebelumnya tidak dipinjam SKU lemah item berikutnya', () => {
+  const tail = [
+    'Akhir Item details', 'SYNTHETIC12411',
+    'Paid 21 Dec 2026 10:00', 'TikTok-ID-J&T Express',
+    'Completed', 'Completed'
+  ];
+  // Item kedua tidak punya qty. Qty akhir item pertama tidak boleh
+  // meloloskannya, jadi hanya item pertama yang terbaca.
+  const order = parser.parseOrderBlock([
+    'BS00SYN001011', 'TikTok: Toko Sintetis', 'Item details:',
+    'Produk Contoh Pertama', 'ABC-DE-FGH', 'Hitam',
+    'Unit Price：IDR150,000', 'Total Store Discount: IDR 40,000', '×2',
+    'Produk Contoh Kedua', 'JKL-MN-OPQ', 'Putih',
+    'Unit Price：IDR200,000'
+  ].concat(tail));
+  assert.deepEqual(order.items.map((item) => [item.sku, item.qty]),
+    [['ABC-DE-FGH', 2]]);
+
+  // Tanpa nama produk, qty akhir item pertama dan qty sebelum SKU
+  // item kedua berurutan. Keduanya harus tetap milik itemnya.
+  const tanpaNama = parser.parseOrderBlock([
+    'BS00SYN001012', 'TikTok: Toko Sintetis', 'Item details:',
+    'ABC-DE-FGH', 'Hitam', 'Unit Price：IDR150,000',
+    'Total Store Discount: IDR 40,000', '×2', '×3',
+    'JKL-MN-OPQ', 'Putih', 'Unit Price：IDR200,000'
+  ].concat(tail));
+  assert.deepEqual(tanpaNama.items.map((item) => [item.sku, item.qty]),
+    [['ABC-DE-FGH', 2], ['JKL-MN-OPQ', 3]]);
 });

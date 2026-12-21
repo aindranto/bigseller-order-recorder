@@ -431,3 +431,23 @@ test('guliran lambat memuat baris: batas tanpa kemajuan tidak menyerah dini', as
   assert.equal(result.stats.collectedCount, 6);
   assert.deepEqual(state.clicks, []);
 });
+
+
+test('scrollTargetOrder: jendela utama dulu bila wadah dalam tidak bergulir vertikal', () => {
+  // Bukti lapangan 21 Des 2026: daftar tervirtualisasi bergulir di
+  // jendela utama, wadah tabel dalam hanya gulir mendatar sehingga
+  // overflowY-nya visible walau scrollHeight-nya besar.
+  const order = sync.scrollTargetOrder([
+    { clientHeight: 600, scrollHeight: 4000, overflowY: 'visible' },
+    { clientHeight: 800, scrollHeight: 5000, overflowY: 'visible' }
+  ], { clientHeight: 900, scrollHeight: 6000 });
+  assert.deepEqual(order, [-1, 0, 1]);
+
+  // Wadah dalam yang sungguh bisa digulir vertikal tetap pertama,
+  // jendela sesudahnya.
+  const inner = sync.scrollTargetOrder([
+    { clientHeight: 600, scrollHeight: 4000, overflowY: 'auto' },
+    { clientHeight: 800, scrollHeight: 5000, overflowY: 'visible' }
+  ], { clientHeight: 900, scrollHeight: 6000 });
+  assert.deepEqual(inner, [0, -1, 1]);
+});

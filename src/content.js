@@ -27,6 +27,7 @@
 
   var parser = self.BOR_PARSER;
   var sync = self.BOR_SYNC;
+  var domExport = self.BOR_DOM_EXPORT;
   var selectors = self.BOR_SELECTORS || {};
 
   function elementLines(element) {
@@ -180,18 +181,19 @@
   }
 
   /*
-   * Wadah gulir daftar order. Daftar tervirtualisasi bisa bergulir
-   * di wadah dalam, wadah luar, atau jendela. Kandidat leluhur
-   * baris order pertama disusun terdalam dulu lewat
-   * BOR_SYNC.scrollTargetOrder, lalu digulir bergantian sambil
-   * pengumpul memeriksa perubahan baris. Dulu wadah dengan
-   * clientHeight terbesar yang dipilih, yaitu wadah terluar, dan
-   * menggesernya tidak memunculkan baris baru (temuan lapangan 21
-   * Desember 2026, sinkron berhenti di 14 dari 100 order). Setiap
+   * Wadah gulir daftar order. Analisa langsung 21 Desember 2026:
+   * daftar tervirtualisasi sekitar 15 baris awal dan yang bergulir
+   * jendela utama, wadah tabel dalam hanya gulir mendatar.
+   * Kandidat leluhur baris order pertama dinilai dari ukuran dan
+   * overflowY terhitung lewat BOR_SYNC.scrollTargetOrder. Wadah
+   * dalam yang sungguh bisa digulir vertikal didahulukan, selain
+   * itu jendela utama yang pertama. Sasaran lain tetap dicoba
+   * bergantian sambil pengumpul memeriksa perubahan baris. Setiap
    * geseran mengirim event scroll supaya virtualizer yang
    * mendengarkan event itu memuat baris berikutnya.
    */
   var scrollRotation = 0;
+  var scrollLastMoved = false;
 
   function scrollCandidates() {
     var rows = rowElements();
@@ -215,14 +217,29 @@
 
   function scrollStep() {
     var candidates = scrollCandidates();
+    var docForMetrics = document.documentElement;
     var order = sync.scrollTargetOrder(candidates.map(function (node) {
+      var overflowY = '';
+      try {
+        overflowY = window.getComputedStyle(node).overflowY || '';
+      } catch (ignore) {
+        overflowY = '';
+      }
       return {
         clientHeight: node.clientHeight,
-        scrollHeight: node.scrollHeight
+        scrollHeight: node.scrollHeight,
+        overflowY: overflowY
       };
-    }));
+    }), {
+      clientHeight: window.innerHeight,
+      scrollHeight: docForMetrics ? docForMetrics.scrollHeight : 0
+    });
+    // Sasaran yang benar-benar bergerak dipakai terus. Bergantian
+    // ke wadah yang tidak bergerak hanya membuang langkah dan bisa
+    // membuat cek berkala menyerah sebelum jendela digulir lagi.
+    // Bila sasaran tidak bergerak, langkah berikutnya mencoba
+    // sasaran sesudahnya dalam urutan.
     var targetIndex = order[scrollRotation % order.length];
-    scrollRotation += 1;
     var rowCount = rowElements().length;
     if (targetIndex >= 0 && candidates[targetIndex]) {
       var container = candidates[targetIndex];
@@ -231,31 +248,62 @@
         Math.max(300, container.clientHeight * 0.8);
       dispatchScroll(container);
       var maxTop = container.scrollHeight - container.clientHeight;
+      scrollLastMoved = container.scrollTop > before + 1;
+      if (!scrollLastMoved) scrollRotation += 1;
       return {
         atBottom: container.scrollTop >= maxTop - 4,
         container: 'dalam-' + (targetIndex + 1),
         scrollTopBefore: Math.round(before),
         scrollTopAfter: Math.round(container.scrollTop),
+        moved: container.scrollTop > before + 1,
         rowCount: rowCount
       };
     }
     var doc = document.documentElement;
     var windowBefore = window.scrollY;
-    window.scrollBy(0, Math.max(300, window.innerHeight * 0.8));
+    var windowTarget = windowBefore +
+      Math.max(300, window.innerHeight * 0.8);
+    window.scrollTo(0, windowTarget);
     dispatchScroll(window);
     dispatchScroll(document);
+    // Bila scrollTo jendela tidak menggeser, misalnya dokumen
+    // bergulir lewat elemen html atau body, geser keduanya ke
+    // sasaran yang sama. Ini tetap gulir jendela utama, bukan klik
+    // dan bukan perubahan isi order.
+    if (window.scrollY <= windowBefore + 1) {
+      if (doc) doc.scrollTop = windowTarget;
+      if (document.body) document.body.scrollTop = windowTarget;
+      dispatchScroll(window);
+      dispatchScroll(document);
+    }
+    // Cadangan terakhir: bawa baris order terakhir yang sedang
+    // dirender ke bawah viewport. Virtualizer daftar jendela
+    // memuat baris berikutnya dari posisi itu.
+    if (window.scrollY <= windowBefore + 1) {
+      var renderedRows = rowElements();
+      var lastRow = renderedRows[renderedRows.length - 1];
+      if (lastRow && lastRow.scrollIntoView) {
+        lastRow.scrollIntoView({ block: 'end', inline: 'nearest' });
+        dispatchScroll(window);
+        dispatchScroll(document);
+      }
+    }
     var maxWindowTop = doc.scrollHeight - window.innerHeight;
+    scrollLastMoved = window.scrollY > windowBefore + 1;
+    if (!scrollLastMoved) scrollRotation += 1;
     return {
       atBottom: window.scrollY >= maxWindowTop - 4,
       container: 'jendela',
       scrollTopBefore: Math.round(windowBefore),
       scrollTopAfter: Math.round(window.scrollY),
+      moved: window.scrollY > windowBefore + 1,
       rowCount: rowCount
     };
   }
 
   function scrollToTop() {
     scrollRotation = 0;
+    scrollLastMoved = false;
     scrollCandidates().forEach(function (node) {
       if (node.scrollTop) node.scrollTop = 0;
     });
@@ -326,64 +374,27 @@
 
   /*
    * Ekspor struktur DOM tersanitasi untuk mengunci selector dan
-   * memverifikasi order multi-SKU pertama. Hanya kerangka elemen dan
-   * teks jangkar aman yang keluar. Teks lain diganti penanda panjang,
-   * jadi username pembeli, nama penerima, dan wilayah tidak ikut.
+   * mendiagnosis bentuk sel item. Logikanya di dom-export.js:
+   * mulai dari grup baris order pertama dan kedua, melewati
+   * navigasi dan sidebar, dengan metrik gulir leluhur baris order.
+   * Hanya kerangka elemen dan teks jangkar aman yang keluar, data
+   * pembeli tidak ikut.
    */
-  function safeAnchorText(text) {
-    var clean = text.replace(/\s+/g, ' ').trim();
-    if (!clean) return null;
-    if (/^#?BS[0-9A-Z]{6,}$/.test(clean)) return clean;
-    if (/^New Orders\s*\d+$/.test(clean)) return clean;
-    if (/^Menunggu Diproses\s*\d+$/.test(clean)) return clean;
-    if (/^To Pack\s*\d+$/.test(clean)) return clean;
-    if (/^Menunggu Dicetak\s*\d+$/.test(clean)) return clean;
-    if (/^\d+\s*-\s*\d+\s+(?:of|dari)\s+\d+$/.test(clean)) return clean;
-    if (parser.canonicalColumnName &&
-        parser.canonicalColumnName(clean)) return clean;
-    if (/^Buyer-designated Logistics\s*:/.test(clean)) return clean;
-    if (/^Jasa Kirim yang Dipilih Pembeli\s*:/.test(clean)) return clean;
-    if (/^(Shopee|TikTok|Tokopedia|Lazada|Blibli)\s*:\s*.+$/.test(clean)) return clean;
-    if (/^(Paid|Dibayar|Created|Dibuat)\b/.test(clean)) return clean;
-    if (/^(Unit Price|Harga Satuan)\s*[:：]/.test(clean)) return clean;
-    if (/^SKU\s*:/.test(clean)) return clean;
-    if (/^[×x]\s*\d+$/.test(clean)) return clean;
-    if (/^(Shopee|TikTok|Tokopedia|Lazada|Blibli)-ID-/.test(clean)) return clean;
-    if (parser.SYSTEM_STATUSES.indexOf(clean) !== -1) return clean;
-    if (parser.MARKETPLACE_STATUSES.indexOf(clean) !== -1) return clean;
-    if (/^\d+\s*\/\s*Page$/.test(clean)) return clean;
-    return '[teks ' + clean.length + ' karakter]';
-  }
-
   function exportSanitizedStructure() {
-    var lines = [];
-    var budget = { nodes: 2000 };
-
-    function walk(node, depth) {
-      if (budget.nodes-- <= 0 || depth > 14) return;
-      if (node.nodeType === 3) {
-        var safe = safeAnchorText(node.textContent || '');
-        if (safe) lines.push(new Array(depth + 1).join('  ') + 'teks: ' + safe);
-        return;
-      }
-      if (node.nodeType !== 1) return;
-      var label = node.tagName.toLowerCase();
-      if (node.id) label += '#' + node.id;
-      if (typeof node.className === 'string' && node.className.trim()) {
-        label += '.' + node.className.trim().split(/\s+/).join('.');
-      }
-      lines.push(new Array(depth + 1).join('  ') + label);
-      Array.prototype.forEach.call(node.childNodes, function (child) {
-        walk(child, depth + 1);
-      });
+    if (!domExport || !domExport.exportSanitizedStructure) {
+      throw new Error('Modul ekspor struktur tidak termuat. ' +
+        'Segarkan tab All Orders lalu ulangi.');
     }
-
-    walk(document.body, 0);
     return {
       ok: true,
       exportedAt: new Date().toISOString(),
       url: location.origin + location.pathname,
-      structure: lines.join('\n')
+      structure: domExport.exportSanitizedStructure(document, {
+        parser: parser,
+        getComputedStyle: function (node) {
+          return window.getComputedStyle(node);
+        }
+      })
     };
   }
 

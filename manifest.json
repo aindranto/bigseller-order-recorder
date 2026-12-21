@@ -17,6 +17,7 @@
         "src/selectors.js",
         "src/parser.js",
         "src/sync.js",
+        "src/dom-export.js",
         "src/content.js"
       ],
       "matches": [
@@ -44,5 +45,5 @@
     "alarms",
     "notifications"
   ],
-  "version": "0.2.10"
+  "version": "0.2.11"
 }

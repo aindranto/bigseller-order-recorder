@@ -60,26 +60,40 @@
   /*
    * Urutan sasaran gulir dari kandidat wadah leluhur baris order.
    * candidates disusun dari leluhur terdekat (terdalam) ke terluar,
-   * tiap kandidat { clientHeight, scrollHeight }. Wadah yang
-   * benar-benar bisa digulir diurutkan terdalam dulu, karena daftar
-   * tervirtualisasi bergulir di wadah dalam; menggeser wadah terluar
-   * terbesar tidak memunculkan baris baru (temuan lapangan 21
-   * Desember 2026, sinkron berhenti di 14 dari 100 order). Indeks
-   * -1 adalah jendela, sasaran terakhir. Pemanggil menggulir
-   * bergantian mengikuti urutan ini sambil memeriksa perubahan
-   * baris, jadi wadah mana pun yang menggerakkan daftar ketemu.
+   * tiap kandidat { clientHeight, scrollHeight, overflowY }.
+   * windowMetrics bentuknya sama untuk jendela utama. Indeks -1
+   * adalah jendela.
+   *
+   * Bukti lapangan 21 Desember 2026: daftar tervirtualisasi
+   * sekitar 15 baris awal dan yang bergulir adalah jendela utama,
+   * sedangkan wadah tabel dalam hanya menangani gulir mendatar.
+   * Wadah dalam yang overflowY-nya memang auto, scroll, atau
+   * overlay tetap didahulukan terdalam dulu. Bila tidak ada wadah
+   * dalam seperti itu dan jendela bisa digulir, jendela yang
+   * pertama, bukan sasaran terakhir sesudah wadah yang tidak
+   * bergerak. Wadah berpotensi lain tetap dicoba bergantian
+   * sesudahnya, karena overflow terhitung bisa berbeda dari
+   * perilaku virtualizer.
    */
-  function scrollTargetOrder(candidates) {
-    var order = [];
+  function scrollTargetOrder(candidates, windowMetrics) {
+    var definite = [];
+    var potential = [];
     (candidates || []).forEach(function (candidate, index) {
       if (!candidate) return;
-      if (candidate.scrollHeight > candidate.clientHeight + 40 &&
-          candidate.clientHeight > 200) {
-        order.push(index);
+      if (!(candidate.scrollHeight > candidate.clientHeight + 40 &&
+          candidate.clientHeight > 200)) return;
+      if (/^(auto|scroll|overlay)$/i.test(candidate.overflowY || '')) {
+        definite.push(index);
+      } else {
+        potential.push(index);
       }
     });
-    order.push(-1);
-    return order;
+    var windowScrollable = Boolean(windowMetrics &&
+      windowMetrics.scrollHeight > windowMetrics.clientHeight + 40 &&
+      windowMetrics.clientHeight > 200);
+    if (definite.length) return definite.concat([-1], potential);
+    if (windowScrollable) return [-1].concat(potential);
+    return potential.concat([-1]);
   }
 
   function paidDateKey(order) {
