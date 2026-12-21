@@ -35,7 +35,12 @@
  *   tanpa angka, termasuk segmen huruf kapital berstrip seperti
  *   ABC-DE-FGH (temuan 18 dan 21 Desember 2026). Bentuk lemah itu
  *   hanya diterima di posisi SKU persis sebelum Unit Price dengan
- *   qty item terbaca di dekatnya. Order tanpa Paid disaring keluar sebelum
+ *   qty item terbaca di dekatnya. Temuan 21 Desember 2026 berikutnya:
+ *   SKU berstrip lalu spasi kata kapital seperti
+ *   ABCD-8802-BLACK MELANGE dan SKU bundling bertanda tambah seperti
+ *   AB77825 + 100119872, dicatat satu baris apa adanya dalam bentuk
+ *   kanonis berspasi seragam, dengan pagar posisi dan qty yang sama.
+ *   Order tanpa Paid disaring keluar sebelum
  *   validasi kelengkapan pada mode allowMissingPaid, jadi order
  *   belum dibayar tidak dilaporkan tidak lengkap.
  * - Antarmuka bisa Bahasa Indonesia atau Inggris, dan bisa berubah
@@ -578,6 +583,66 @@
     return 42;
   }
 
+  /*
+   * Skor SKU berstrip lalu spasi kata kapital, misalnya
+   * ABCD-8802-BLACK MELANGE (temuan lapangan 21 Desember 2026).
+   * Gabungan strip dan spasi sekaligus tidak diterima jalur lain:
+   * bareSkuScore satu token, spacedSkuScore token polos tanpa
+   * strip, weakHyphenSkuScore segmen huruf tanpa angka dan spasi.
+   * Bentuknya ketat: token pertama berstrip memuat huruf dan angka,
+   * diikuti tepat satu kata kapital sesudah spasi, total maksimal
+   * 30 karakter. Kata warna di dalam token berangka, misalnya
+   * BLACK, tidak ditolak, konsisten dengan bareSkuScore yang sudah
+   * menerimanya. Nama kurir dan marketplace ditolak, termasuk
+   * segmen kurir di awal token, supaya baris layanan kirim
+   * berstrip berspasi tidak tertangkap. Pemakai membatasi kandidat
+   * ini ke posisi SKU persis dengan qty terbaca, seperti SKU lemah
+   * lain, karena bentuk ini mirip varian berstrip berangka diikuti
+   * kata warna.
+   */
+  function hyphenSpacedSkuScore(line) {
+    if (!line || line.length > 30) return 0;
+    var m = line.match(/^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)+) ([A-Z]{2,12})$/);
+    if (!m) return 0;
+    if (!/[A-Za-z]/.test(m[1]) || !/\d/.test(m[1])) return 0;
+    if (/-ID-/i.test(m[1])) return 0;
+    if (isShippingLine(line)) return 0;
+    var firstSegment = m[1].split('-')[0].toUpperCase();
+    if (['SPX', 'JNE', 'GRAB', 'GOJEK', 'GOSEND', 'ANTERAJA',
+      'SICEPAT', 'NINJA'].indexOf(firstSegment) !== -1) return 0;
+    if (MARKETPLACES.some(function (name) {
+      return name.toUpperCase() === firstSegment ||
+        name.toUpperCase() === m[2];
+    })) return 0;
+    return 44;
+  }
+
+  /*
+   * SKU bundling bertanda tambah, misalnya AB77825 + 100119872
+   * (temuan lapangan 21 Desember 2026). Dicatat satu baris apa
+   * adanya, tidak dipecah baris komponen: harga satuan hanya satu
+   * untuk gabungan, memecahnya membuat Nilai Order terhitung dua
+   * kali. Syaratnya dua sampai tiga komponen yang masing-masing
+   * lolos bareSkuScore. Hasilnya bentuk kanonis KOMPONEN1 +
+   * KOMPONEN2 dengan spasi seragam, supaya tampilan plus tanpa
+   * spasi menghasilkan kunci anti dobel yang sama. Mengembalikan
+   * string kanonis, atau null bila bukan bundling yang sah.
+   * Pemakai membatasi kandidat ini ke posisi SKU persis dengan qty
+   * terbaca, seperti SKU lemah lain.
+   */
+  function bundleSkuCanonical(line) {
+    if (!line || line.indexOf('+') === -1 || line.length > 60) return null;
+    var components = line.split('+').map(function (part) {
+      return part.trim();
+    });
+    if (components.length < 2 || components.length > 3) return null;
+    for (var i = 0; i < components.length; i++) {
+      if (!bareSkuScore(components[i])) return null;
+    }
+    if (isShippingLine(line)) return null;
+    return components.join(' + ');
+  }
+
   function isItemBoundaryLine(line) {
     return line === ITEM_DETAILS_START || line === ITEM_DETAILS_END ||
       /^Order Value\s*[:：]/i.test(line) ||
@@ -668,6 +733,7 @@
         if (isQtyLine(line) || isPriceLabelLine(line) ||
             isItemBoundaryLine(line)) break;
         var score = bareSkuScore(line);
+        var skuValue = line;
         if (!score && d <= 2) score = spacedSkuScore(line);
         // SKU bentuk lemah hanya di posisi SKU persis dan hanya
         // dengan qty item terbaca. Di dua baris sebelum Unit Price
@@ -675,19 +741,28 @@
         // satu baris sebelum Unit Price posisinya di antara nama
         // produk atau qty dan Unit Price, kecuali baris di atasnya
         // sendiri berbentuk SKU: maka kandidat ini lebih mungkin
-        // varian dan SKU sebenarnya adalah baris di atasnya.
+        // varian dan SKU sebenarnya adalah baris di atasnya. SKU
+        // berstrip berspasi dan SKU bundling memakai pagar yang
+        // sama; bundling disimpan dalam bentuk kanonisnya.
         if (!score && d <= 2 && qtyNearby) {
           var above = index > sectionStart ? lines[index - 1] : '';
           var aboveIsSkuLike = bareSkuScore(above) || weakSkuScore(above) ||
-            spacedSkuScore(above);
+            spacedSkuScore(above) || hyphenSpacedSkuScore(above) ||
+            bundleSkuCanonical(above);
           if (d === 2 || !aboveIsSkuLike) {
-            score = weakSkuScore(line);
+            var bundle = bundleSkuCanonical(line);
+            if (bundle) {
+              score = 48;
+              skuValue = bundle;
+            } else {
+              score = hyphenSpacedSkuScore(line) || weakSkuScore(line);
+            }
           }
         }
         if (!score) continue;
         score += positionBonus[d];
         if (!best || score > best.score) {
-          best = { index: index, sku: line, score: score };
+          best = { index: index, sku: skuValue, score: score };
         }
       }
       // Urutan tampil bisa berbeda: SKU sesudah Unit Price dicari
@@ -780,10 +855,13 @@
       if (/^(Variant|Varian)\s*:/i.test(line)) continue;
       if (bareSkuScore(line) >= 35) continue;
       if (spacedSkuScore(line)) continue;
-      // SKU huruf berstrip item sebelumnya bukan nama produk item
-      // ini. Bentuk lemah lain tidak disaring di sini, karena kata
-      // kapital tunggal bisa memang varian atau nama pendek.
+      // SKU huruf berstrip, berstrip berspasi, dan bundling item
+      // sebelumnya bukan nama produk item ini. Bentuk lemah lain
+      // tidak disaring di sini, karena kata kapital tunggal bisa
+      // memang varian atau nama pendek.
       if (weakHyphenSkuScore(line)) continue;
+      if (hyphenSpacedSkuScore(line)) continue;
+      if (bundleSkuCanonical(line)) continue;
       // Nama terpotong berelipsis adalah duplikat versi lengkapnya.
       if (/(\.\.\.|…)\s*$/.test(line)) continue;
       if (line.length < 3) continue;
@@ -826,6 +904,7 @@
         !isPriceLabelLine(after) &&
         !isItemBoundaryLine(after) && bareSkuScore(after) < 35 &&
         !spacedSkuScore(after) && !weakHyphenSkuScore(after) &&
+        !hyphenSpacedSkuScore(after) && !bundleSkuCanonical(after) &&
         after.length <= 60) {
       return cleanVariant(after);
     }

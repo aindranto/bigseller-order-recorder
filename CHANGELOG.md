@@ -1,5 +1,12 @@
 # Catatan Versi
 
+## 0.2.9, 21 Desember 2026
+
+- Dua bentuk SKU telanjang yang sebelumnya membuat order terbayar dilewati karena tidak lengkap, kurang item, sekarang terbaca. Pertama, SKU berstrip lalu spasi kata kapital, misalnya ABCD-8802-BLACK MELANGE: gabungan strip dan spasi sekaligus tidak diterima jalur mana pun, karena SKU berstrip wajib satu token dan SKU berspasi wajib token polos tanpa strip. Kedua, SKU bundling dua komponen bertanda tambah, misalnya AB77825 + 100119872: tanda tambah ditolak semua pola, padahal kedua komponennya sendiri-sendiri SKU yang sah.
+- SKU berstrip berspasi digolongkan lemah: token pertama berstrip memuat huruf dan angka, diikuti tepat satu kata kapital, total maksimal 30 karakter. Hanya diterima di posisi SKU persis, satu atau dua baris sebelum Unit Price, dan hanya bila qty item terbaca di dekatnya. Nama kurir dan marketplace ditolak, termasuk segmen kurir di awal token.
+- SKU bundling dicatat satu baris apa adanya, tidak dipecah baris komponen, karena harga satuan hanya satu untuk gabungan dan memecahnya membuat Nilai Order terhitung dua kali. Syaratnya dua sampai tiga komponen yang masing-masing SKU sah, disimpan dalam bentuk kanonis KOMPONEN1 + KOMPONEN2 dengan spasi seragam, jadi tampilan plus tanpa spasi menghasilkan kunci anti dobel yang sama. Pagar posisi dan qty sama seperti bentuk lemah lain, komponen yang bukan SKU menolak seluruh gabungan.
+- Apps Script tidak berubah. Memperbarui cukup menimpa folder extension dan memuat ulang sampai terbaca 0.2.9, tanpa ganti Kode.gs dan tanpa deploy ulang. Sesudah itu tekan Cek sekarang atau sinkron rentang supaya order terbayar yang sebelumnya terlewat tercatat.
+
 ## 0.2.8, 21 Desember 2026
 
 - SKU huruf kapital semua berstrip tanpa angka, misalnya ABC-DE-FGH, sekarang terbaca. Temuan lapangan: order terbayar berstatus Completed dilewati karena tidak lengkap, kurang item. Akarnya skor SKU telanjang mewajibkan angka dan jalur SKU huruf semua 0.2.7 hanya menerima huruf kapital tanpa pemisah, jadi segmen huruf berstrip tidak pernah dikenali. Dua baris diskon pada order itu bukan penyebabnya.

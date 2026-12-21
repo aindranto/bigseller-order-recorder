@@ -930,3 +930,140 @@ test('SKU huruf berstrip item sebelumnya bukan nama produk atau varian item beri
     }
   ]);
 });
+
+test('SKU berstrip berspasi dan bundling terbaca satu baris apa adanya', () => {
+  // Bentuk sel item temuan lapangan 21 Des 2026, semua sintetis.
+  // Sebelumnya kedua order terbayar ini dilewati karena tidak
+  // lengkap, kurang item.
+  const lines = fixtureLines('order-sku-strip-spasi-bundling.html');
+  const blocks = parser.segmentLinesByBsMarker(lines);
+  assert.equal(blocks.length, 2);
+  const parsed = blocks.map((block) =>
+    parser.parseOrderBlockSafe(block, { allowMissingPaid: true }));
+  assert.deepEqual(parsed.map((entry) => entry.skipped), [null, null]);
+
+  assert.deepEqual(parsed[0].order.items, [{
+    sku: 'ABCD-8802-BLACK MELANGE',
+    productName: 'Produk Contoh Pelindung Laptop Ukuran Besar',
+    variant: '',
+    qty: 1,
+    unitPrice: 300000
+  }]);
+  assert.equal(parsed[0].order.systemStatus, 'New');
+
+  // Bundling dicatat satu baris SKU gabungan, tidak dipecah baris
+  // komponen, supaya harga satuan dan Nilai Order tidak dobel.
+  assert.deepEqual(parsed[1].order.items, [{
+    sku: 'AB77825 + 100119872',
+    productName: 'Produk Contoh Pelindung Layar Ponsel',
+    variant: 'Ukuran Besar',
+    qty: 1,
+    unitPrice: 250000
+  }]);
+  assert.equal(parsed[1].order.systemStatus, 'New');
+});
+
+test('SKU bundling plus tanpa spasi menghasilkan bentuk kanonis yang sama', () => {
+  const order = parser.parseOrderBlock([
+    'BS00SYN000932', 'Shopee: Toko Sintetis', 'Item details:',
+    'Produk Contoh Pelindung Layar Ponsel', '×1',
+    'AB77825+100119872', 'Ukuran Besar',
+    'Unit Price: IDR 250,000',
+    'Akhir Item details', 'SYNTHETIC12375',
+    'Paid 20 Dec 2026 18:16', 'Shopee-ID-Anteraja Economy',
+    'Processed', 'New'
+  ]);
+  assert.equal(order.items.length, 1);
+  assert.equal(order.items[0].sku, 'AB77825 + 100119872');
+});
+
+test('SKU berstrip berspasi dan bundling hanya diterima dengan qty dan posisi persis', () => {
+  const base = [
+    'BS00SYN000933', 'Shopee: Toko Sintetis', 'Item details:',
+    'Produk Contoh Pelindung Laptop', '×1'
+  ];
+  const tail = [
+    'Akhir Item details', 'SYNTHETIC12376',
+    'Paid 20 Dec 2026 08:46', 'Shopee-ID-SPX Hemat',
+    'Processed', 'New'
+  ];
+
+  // Tanpa qty item terbaca, kedua bentuk tidak ditangkap dan order
+  // terbayar tetap dilaporkan tidak lengkap.
+  for (const token of ['ABCD-8802-BLACK MELANGE', 'AB77825 + 100119872']) {
+    const tanpaQty = parser.parseOrderBlockSafe([
+      'BS00SYN000934', 'Shopee: Toko Sintetis', 'Item details:',
+      'Produk Contoh Pelindung Laptop',
+      token, 'Ukuran Besar', 'Unit Price: IDR 300,000'
+    ].concat(tail), { allowMissingPaid: true });
+    assert.equal(tanpaQty.order, null, token);
+    assert.match(tanpaQty.skipped.reason, /kurang: item/, token);
+  }
+
+  // Token tiga baris sebelum Unit Price berada di posisi yang
+  // salah, tidak ditangkap walau qty terbaca.
+  for (const token of ['ABCD-8802-BLACK MELANGE', 'AB77825 + 100119872']) {
+    const posisiSalah = parser.parseOrderBlockSafe(base.concat([
+      token, 'Ukuran Besar', 'Catatan Kemasan',
+      'Unit Price: IDR 300,000'
+    ], tail), { allowMissingPaid: true });
+    assert.equal(posisiSalah.order, null, token);
+    assert.match(posisiSalah.skipped.reason, /kurang: item/, token);
+  }
+
+  // Komponen bundling yang bukan SKU sah menolak seluruh gabungan.
+  for (const token of ['AB77825 + BLACK', 'AB77825 + 12', 'BLACK + WHITE']) {
+    const hasil = parser.parseOrderBlockSafe(base.concat([
+      token, 'Ukuran Besar', 'Unit Price: IDR 300,000'
+    ], tail), { allowMissingPaid: true });
+    assert.equal(hasil.order, null, token);
+    assert.match(hasil.skipped.reason, /kurang: item/, token);
+  }
+
+  // Nama kurir berstrip berspasi tidak tertangkap sebagai SKU.
+  for (const token of ['SPX-HEMAT REGULAR', 'JNE-REGULER CEPAT']) {
+    const hasil = parser.parseOrderBlockSafe(base.concat([
+      token, 'Ukuran Besar', 'Unit Price: IDR 300,000'
+    ], tail), { allowMissingPaid: true });
+    assert.equal(hasil.order, null, token);
+    assert.match(hasil.skipped.reason, /kurang: item/, token);
+  }
+});
+
+test('SKU bundling berdampingan item biasa, nama produk tidak tertukar', () => {
+  const order = parser.parseOrderBlock([
+    'BS00SYN000935', 'Shopee: Toko Sintetis', 'Item details:',
+    'Produk Contoh Pertama', '×1', 'AB77825 + 100119872', 'Ukuran Besar',
+    'Unit Price: IDR 250,000',
+    'Produk Contoh Kedua', '×2', 'ABCD-8802-BLACK MELANGE', '--',
+    'Unit Price: IDR 300,000',
+    'Produk Contoh Ketiga', '×3', 'CONTOH-SKU-03', 'Hitam',
+    'Unit Price: IDR 100,000',
+    'Akhir Item details', 'SYNTHETIC12377',
+    'Paid 20 Dec 2026 08:46', 'Shopee-ID-SPX Hemat',
+    'Processed', 'New'
+  ]);
+  assert.deepEqual(order.items, [
+    {
+      sku: 'AB77825 + 100119872',
+      productName: 'Produk Contoh Pertama',
+      variant: 'Ukuran Besar',
+      qty: 1,
+      unitPrice: 250000
+    },
+    {
+      sku: 'ABCD-8802-BLACK MELANGE',
+      productName: 'Produk Contoh Kedua',
+      variant: '',
+      qty: 2,
+      unitPrice: 300000
+    },
+    {
+      sku: 'CONTOH-SKU-03',
+      productName: 'Produk Contoh Ketiga',
+      variant: 'Hitam',
+      qty: 3,
+      unitPrice: 100000
+    }
+  ]);
+});
