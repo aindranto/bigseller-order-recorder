@@ -1,5 +1,13 @@
 # Catatan Versi
 
+## 0.2.10, 21 Desember 2026
+
+- Order SKU huruf kapital berstrip tanpa angka yang masih dilewati sesudah 0.2.9 terpasang dan browser direstart sekarang ditangani dari bentuk sel aslinya: qty yang menyatu di akhir baris nama produk, SKU, atau varian, misalnya "Produk Contoh ×1", dikenali dan teksnya dibersihkan dari qty itu. Varian yang terduplikasi persis dua baris, yang menggeser SKU lemah jadi tiga baris sebelum Unit Price, juga diterima dengan pagar penolakan varian berstrip, kurir, dan status yang sama. Nama yang hanya tampil versi terpotong berelipsis tidak lagi membuang qty sebelum SKU dari segmen item.
+- Content script melaporkan versi parser pada setiap jawaban baca dan sinkron. Service worker membandingkannya dengan versi manifest dan berhenti sebelum mencatat apa pun bila berbeda, dengan pesan menyegarkan tab All Orders. Tab yang dibuka sebelum update extension memang tetap menjalankan parser lama sampai disegarkan.
+- Sinkron rentang tidak lagi menyerah sesudah sekitar 2,8 detik tanpa baris baru dan membuang hasil terkumpul. Wadah gulir dipilih terdalam dulu lalu bergantian dengan wadah lain dan jendela, setiap geseran mengirim event scroll, dan batas tanpa baris baru diperpanjang jadi 18 detik dengan percobaan ulang di posisi yang sama. Tab sinkron yang tersembunyi ditunggu, lalu sinkron berhenti dengan pesan jelas membiarkan tab tetap terlihat, bukan menyatakan daftar tidak lengkap. Error sinkron membawa diagnostik aman posisi gulir, atBottom, dan jumlah baris DOM, tanpa data order.
+- Hasil sebagian sinkron yang sudah terkumpul sekarang tetap dikirim bertanda tidak lengkap dengan peringatan mengulangi sinkron, karena upsert aman dari dobel. Berlaku untuk guliran buntu, tab tersembunyi, tombol Next Page tidak dikenali, batas halaman, dan batas waktu sesudah ada order terkumpul.
+- Panduan pemasangan dan README ditambah langkah menyegarkan tab All Orders sesudah update extension. Apps Script tidak berubah. Memperbarui cukup menimpa folder extension, memuat ulang sampai terbaca 0.2.10, menyegarkan tab All Orders, lalu Cek sekarang atau sinkron rentang.
+
 ## 0.2.9, 21 Desember 2026
 
 - Dua bentuk SKU telanjang yang sebelumnya membuat order terbayar dilewati karena tidak lengkap, kurang item, sekarang terbaca. Pertama, SKU berstrip lalu spasi kata kapital, misalnya ABCD-8802-BLACK MELANGE: gabungan strip dan spasi sekaligus tidak diterima jalur mana pun, karena SKU berstrip wajib satu token dan SKU berspasi wajib token polos tanpa strip. Kedua, SKU bundling dua komponen bertanda tambah, misalnya AB77825 + 100119872: tanda tambah ditolak semua pola, padahal kedua komponennya sendiri-sendiri SKU yang sah.

@@ -171,6 +171,13 @@ importScripts('core.js');
     });
   }
 
+  function assertParserVersion(readResult) {
+    var manifestVersion = chrome.runtime.getManifest().version;
+    var versionError = core.parserVersionError(
+      readResult && readResult.parserVersion, manifestVersion);
+    if (versionError) throw new Error(versionError);
+  }
+
   function notifyRecorded(orders) {
     orders.forEach(function (order) {
       chrome.notifications.create({
@@ -246,6 +253,7 @@ importScripts('core.js');
               throw new Error((readResult && readResult.error) ||
                 'Halaman order tidak bisa dibaca. Sesi BigSeller mungkin habis.');
             }
+            assertParserVersion(readResult);
             return storageGet(['seen']).then(function (state) {
               return core.processOrders(
                 { seen: state.seen || {} },
@@ -423,6 +431,7 @@ importScripts('core.js');
           throw new Error((readResult && readResult.error) ||
             'Halaman semua order tidak bisa dibaca. Sesi BigSeller mungkin habis.');
         }
+        assertParserVersion(readResult);
         progress.pagesRead = readResult.stats.pagesRead;
         progress.collectedCount = readResult.stats.collectedCount;
         progress.inRangeCount = readResult.stats.inRangeCount;
@@ -432,6 +441,9 @@ importScripts('core.js');
           .slice(0, 10);
         progress.reachedStart = readResult.stats.reachedStart;
         progress.listExhausted = readResult.stats.listExhausted;
+        progress.incomplete = Boolean(readResult.stats.incomplete);
+        progress.incompleteReason = readResult.stats.incompleteReason || '';
+        progress.syncWarnings = readResult.stats.warnings || [];
 
         return core.sendInBatches(
           readResult.orders,
@@ -471,9 +483,34 @@ importScripts('core.js');
               seen: core.markSeen(state.seen || {}, readResult.orders, Date.now())
             });
           }).then(function () {
+            var syncMessage = 'Sinkron selesai ke tab ' + progress.accountTab +
+              ': ' + progress.pagesRead + ' halaman dibaca, ' +
+              progress.collectedCount + ' order terkumpul, ' +
+              progress.inRangeCount + ' dalam rentang, ' +
+              summary.added + ' baris ditambah, ' +
+              summary.updated + ' baris diperbarui.' +
+              (progress.skippedCount
+                ? ' ' + progress.skippedCount + ' order dilewati karena ' +
+                  'tidak lengkap: ' + progress.skippedOrders.map(
+                    function (entry) {
+                      return entry.orderNoMarketplace || 'tanpa nomor';
+                    }).join(', ') + '.'
+                : '');
+            if (progress.incomplete) {
+              syncMessage = 'Sinkron tidak lengkap ke tab ' +
+                progress.accountTab + ': ' + progress.pagesRead +
+                ' halaman dibaca, ' + progress.collectedCount +
+                ' order terkumpul, ' + progress.inRangeCount +
+                ' dalam rentang, ' + summary.added +
+                ' baris ditambah, ' + summary.updated +
+                ' baris diperbarui dari hasil sebagian. ' +
+                progress.incompleteReason +
+                ' Ulangi sinkron untuk melengkapinya, sinkron ulang ' +
+                'aman, baris tidak dobel.';
+            }
             return finish({
-              ok: true,
-              outcome: 'synced',
+              ok: !progress.incomplete,
+              outcome: progress.incomplete ? 'synced-partial' : 'synced',
               accountTab: progress.accountTab,
               rangeStart: range.effectiveStart,
               rangeEnd: range.end,
@@ -485,20 +522,10 @@ importScripts('core.js');
               skippedOrders: progress.skippedOrders || [],
               addedCount: summary.added,
               updatedCount: summary.updated,
+              incomplete: progress.incomplete,
               warnings: range.warnings.concat(summary.warnings || []),
-              message: 'Sinkron selesai ke tab ' + progress.accountTab +
-                ': ' + progress.pagesRead + ' halaman dibaca, ' +
-                progress.collectedCount + ' order terkumpul, ' +
-                progress.inRangeCount + ' dalam rentang, ' +
-                summary.added + ' baris ditambah, ' +
-                summary.updated + ' baris diperbarui.' +
-                (progress.skippedCount
-                  ? ' ' + progress.skippedCount + ' order dilewati karena ' +
-                    'tidak lengkap: ' + progress.skippedOrders.map(
-                      function (entry) {
-                        return entry.orderNoMarketplace || 'tanpa nomor';
-                      }).join(', ') + '.'
-                  : '')
+              message: syncMessage,
+              error: progress.incomplete ? syncMessage : undefined
             });
           });
         });

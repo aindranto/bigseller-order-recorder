@@ -131,16 +131,17 @@ test('order tanpa tanggal bayar terkumpul lalu disaring keluar', async () => {
   assert.equal(result.stats.inRangeCount, 2);
 });
 
-test('tombol Next tidak dikenali: berhenti dengan error, tanpa klik tebakan', async () => {
+test('tombol Next tidak dikenali: hasil sebagian, tanpa klik tebakan', async () => {
   const page1 = [17, 15, 13].map((day, i) =>
     fakeOrder('BS00SYN00050' + i, '2026-12-' + day));
   const page2 = [fakeOrder('BS00SYN000600', '2026-12-01')];
   const { adapter, state } = fakeList([page1, page2], { nextAvailable: false });
-  await assert.rejects(
-    sync.collectRange(adapter, RANGE, { stepDelayMs: 0 }),
-    /Next Page tidak dikenali/
-  );
+  const result = await sync.collectRange(adapter, RANGE, { stepDelayMs: 0 });
   assert.deepEqual(state.clicks, []);
+  assert.equal(result.stats.incomplete, true);
+  assert.match(result.stats.incompleteReason, /Next Page tidak dikenali/);
+  assert.equal(result.stats.inRangeCount, 3);
+  assert.match(result.stats.warnings.join(' '), /Hasil sebagian/);
 });
 
 test('findNextCandidate hanya menerima Next Page persis', () => {
@@ -159,18 +160,39 @@ test('findNextCandidate hanya menerima Next Page persis', () => {
   ]), null);
 });
 
-test('halaman tidak lengkap dan guliran buntu: sinkron dinyatakan tidak lengkap', async () => {
+test('halaman tidak lengkap dan guliran buntu: hasil sebagian tidak lengkap', async () => {
+  // Bentuk bug 21 Des 2026: halaman hanya terbaca sebagian dan
+  // guliran tidak memunculkan baris baru. Hasil terkumpul tetap
+  // dikembalikan bertanda tidak lengkap, bukan dibuang.
   const page = [17, 16, 15, 14, 13, 12].map((day, i) =>
     fakeOrder('BS00SYN00070' + i, '2026-12-' + day));
   const { adapter } = fakeList([page]);
-  adapter.scrollStep = () => ({ atBottom: false });
-  await assert.rejects(
-    sync.collectRange(adapter, RANGE, { stepDelayMs: 0, staleLimit: 2 }),
-    /tidak lengkap/
-  );
+  let clock = 1000000;
+  adapter.now = () => clock;
+  adapter.sleep = (ms) => { clock += ms; return Promise.resolve(); };
+  adapter.scrollStep = () => ({
+    atBottom: false,
+    container: 'dalam-1',
+    scrollTopBefore: 0,
+    scrollTopAfter: 600,
+    rowCount: 14
+  });
+  const result = await sync.collectRange(adapter, RANGE, {
+    stepDelayMs: 1000,
+    staleLimit: 2,
+    staleTimeoutMs: 3000
+  });
+  assert.equal(result.stats.incomplete, true);
+  assert.equal(result.stats.collectedCount, 3);
+  assert.equal(result.stats.inRangeCount, 3);
+  assert.match(result.stats.incompleteReason, /hanya terbaca 3 dari 6/);
+  assert.match(result.stats.incompleteReason, /Diagnostik: wadah gulir dalam-1/);
+  assert.match(result.stats.incompleteReason, /posisi gulir 0 ke 600/);
+  assert.match(result.stats.incompleteReason, /baris DOM 14/);
+  assert.match(result.stats.warnings.join(' '), /Ulangi sinkron/);
 });
 
-test('tidak ada kemajuan: sinkron berhenti dengan error jelas, tidak menggantung', async () => {
+test('tidak ada kemajuan: hasil sebagian jelas, tidak menggantung', async () => {
   const page = [17, 16, 15, 14, 13, 12].map((day, i) =>
     fakeOrder('BS00SYN00080' + i, '2026-12-' + day));
   const { adapter } = fakeList([page]);
@@ -178,33 +200,37 @@ test('tidak ada kemajuan: sinkron berhenti dengan error jelas, tidak menggantung
   adapter.now = () => clock;
   adapter.sleep = (ms) => { clock += ms; return Promise.resolve(); };
   adapter.scrollStep = () => ({ atBottom: false });
-  await assert.rejects(
-    sync.collectRange(adapter, RANGE, {
-      stepDelayMs: 1000,
-      staleLimit: 1000,
-      maxScrollStepsPerPage: 1000,
-      noProgressTimeoutMs: 5000,
-      overallTimeoutMs: 60000
-    }),
-    /tidak ada kemajuan selama 5 detik.*Terkumpul 3 order/
-  );
+  const result = await sync.collectRange(adapter, RANGE, {
+    stepDelayMs: 1000,
+    staleLimit: 1000,
+    staleTimeoutMs: 60000,
+    maxScrollStepsPerPage: 1000,
+    noProgressTimeoutMs: 5000,
+    overallTimeoutMs: 60000
+  });
+  assert.equal(result.stats.incomplete, true);
+  assert.match(result.stats.incompleteReason,
+    /tidak ada kemajuan selama 5 detik.*Terkumpul 3 order/);
+  assert.equal(result.stats.inRangeCount, 3);
 });
 
-test('batas waktu keseluruhan: sinkron berhenti menyebut tahap terakhir', async () => {
+test('batas waktu keseluruhan: hasil sebagian menyebut tahap terakhir', async () => {
   const page = [17, 16, 15, 14, 13, 12, 11, 10].map((day, i) =>
     fakeOrder('BS00SYN00090' + i, '2026-12-' + day));
   const { adapter } = fakeList([page], { windowSize: 2 });
   let clock = 1000000;
   adapter.now = () => clock;
   adapter.sleep = (ms) => { clock += ms; return Promise.resolve(); };
-  await assert.rejects(
-    sync.collectRange(adapter, RANGE, {
-      stepDelayMs: 1000,
-      noProgressTimeoutMs: 60000,
-      overallTimeoutMs: 3000
-    }),
-    /melewati batas waktu 3 detik pada tahap/
-  );
+  const result = await sync.collectRange(adapter, RANGE, {
+    stepDelayMs: 1000,
+    staleTimeoutMs: 60000,
+    noProgressTimeoutMs: 60000,
+    overallTimeoutMs: 3000
+  });
+  assert.equal(result.stats.incomplete, true);
+  assert.match(result.stats.incompleteReason,
+    /melewati batas waktu 3 detik pada tahap/);
+  assert.ok(result.stats.collectedCount > 0);
 });
 
 test('order tidak lengkap dilewati, sisanya tetap terkumpul', async () => {
@@ -328,4 +354,80 @@ test('findNextCandidate menerima Halaman Berikutnya persis', () => {
     { ariaLabel: 'Halaman Berikutnya', visible: true, id: 'benar' }
   ]);
   assert.equal(chosen.id, 'benar');
+});
+
+test('scrollTargetOrder: wadah terdalam dulu, jendela terakhir', () => {
+  // Kandidat disusun terdalam ke terluar. Wadah terluar terbesar
+  // tidak lagi didahulukan.
+  const order = sync.scrollTargetOrder([
+    { clientHeight: 400, scrollHeight: 4000 },
+    { clientHeight: 800, scrollHeight: 900 },
+    { clientHeight: 900, scrollHeight: 920 },
+    { clientHeight: 150, scrollHeight: 3000 }
+  ]);
+  assert.deepEqual(order, [0, 1, -1]);
+  assert.deepEqual(sync.scrollTargetOrder([]), [-1]);
+  assert.deepEqual(sync.scrollTargetOrder([
+    { clientHeight: 500, scrollHeight: 520 }
+  ]), [-1]);
+});
+
+test('tab tersembunyi: menunggu, lalu hasil sebagian pesan jelas', async () => {
+  const page = [17, 16, 15, 14, 13, 12].map((day, i) =>
+    fakeOrder('BS00SYN001100' + i, '2026-12-' + day));
+  const { adapter } = fakeList([page]);
+  let clock = 1000000;
+  adapter.now = () => clock;
+  adapter.sleep = (ms) => { clock += ms; return Promise.resolve(); };
+  adapter.visibilityState = () => 'hidden';
+  const result = await sync.collectRange(adapter, RANGE, {
+    stepDelayMs: 0,
+    hiddenTimeoutMs: 3000
+  });
+  assert.equal(result.stats.incomplete, true);
+  assert.match(result.stats.incompleteReason, /tidak terlihat/);
+  assert.match(result.stats.incompleteReason, /tetap terlihat/);
+  assert.doesNotMatch(result.stats.incompleteReason, /hanya terbaca/);
+  assert.equal(result.stats.inRangeCount, 3);
+});
+
+test('tab tersembunyi lalu terlihat lagi: sinkron lanjut sampai tuntas', async () => {
+  const page = [17, 16, 15, 14, 13, 12].map((day, i) =>
+    fakeOrder('BS00SYN001200' + i, '2026-12-' + day));
+  const { adapter } = fakeList([page]);
+  let clock = 1000000;
+  adapter.now = () => clock;
+  adapter.sleep = (ms) => { clock += ms; return Promise.resolve(); };
+  let checks = 0;
+  adapter.visibilityState = () => (++checks <= 2 ? 'hidden' : 'visible');
+  const result = await sync.collectRange(adapter, RANGE, {
+    stepDelayMs: 0,
+    hiddenTimeoutMs: 10000
+  });
+  assert.equal(result.stats.incomplete, false);
+  assert.equal(result.stats.collectedCount, 6);
+});
+
+test('guliran lambat memuat baris: batas tanpa kemajuan tidak menyerah dini', async () => {
+  // Baris baru muncul sesudah beberapa langkah buntu, di dalam
+  // batas 18 detik bawaan. Sinkron lama menyerah sesudah 4 langkah.
+  const page = [17, 16, 15, 14, 13, 12].map((day, i) =>
+    fakeOrder('BS00SYN001300' + i, '2026-12-' + day));
+  const { adapter, state } = fakeList([page]);
+  let clock = 1000000;
+  adapter.now = () => clock;
+  adapter.sleep = (ms) => { clock += ms; return Promise.resolve(); };
+  const realScroll = adapter.scrollStep;
+  let scrolls = 0;
+  adapter.scrollStep = () => {
+    scrolls += 1;
+    if (scrolls <= 6) return { atBottom: false };
+    return realScroll();
+  };
+  const result = await sync.collectRange(adapter, RANGE, {
+    stepDelayMs: 700
+  });
+  assert.equal(result.stats.incomplete, false);
+  assert.equal(result.stats.collectedCount, 6);
+  assert.deepEqual(state.clicks, []);
 });

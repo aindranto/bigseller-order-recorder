@@ -40,6 +40,14 @@
  *   ABCD-8802-BLACK MELANGE dan SKU bundling bertanda tambah seperti
  *   AB77825 + 100119872, dicatat satu baris apa adanya dalam bentuk
  *   kanonis berspasi seragam, dengan pagar posisi dan qty yang sama.
+ * - Temuan 21 Desember 2026 berikutnya, sesudah 0.2.9 terpasang dan
+ *   browser direstart order SKU huruf berstrip masih dilewati:
+ *   bentuk sel asli bisa menggabungkan qty di akhir baris nama
+ *   produk, SKU, atau varian, dan varian bisa terduplikasi dua
+ *   baris sehingga SKU lemah berjarak tiga baris dari Unit Price.
+ *   Keduanya sekarang dikenali dengan pagar yang sama. Nama hanya
+ *   versi terpotong berelipsis tidak lagi membuang qty sebelum SKU
+ *   dari segmen item.
  *   Order tanpa Paid disaring keluar sebelum
  *   validasi kelengkapan pada mode allowMissingPaid, jadi order
  *   belum dibayar tidak dilaporkan tidak lengkap.
@@ -51,6 +59,14 @@
  */
 (function (global) {
   'use strict';
+
+  // Versi parser dilaporkan content script ke service worker pada
+  // setiap jawaban baca dan sinkron. Tab yang dibuka sebelum update
+  // extension tetap menjalankan content script lama, jadi service
+  // worker membandingkan versi ini dengan versi manifest dan
+  // berhenti dengan pesan menyegarkan tab bila berbeda. Naikkan
+  // bersama versi manifest dan package.json.
+  var PARSER_VERSION = '0.2.10';
 
   var MARKETPLACES = ['Shopee', 'TikTok', 'Tokopedia', 'Lazada', 'Blibli'];
 
@@ -457,6 +473,37 @@
     return m ? parseInt(m[1], 10) : null;
   }
 
+  /*
+   * Qty menyatu di akhir baris nama produk, SKU, atau varian,
+   * misalnya "Produk Contoh ×1", "ABC-DE-FGH ×1", atau "Hitam ×2"
+   * (temuan lapangan 21 Desember 2026: elemen inline qty di kanan
+   * atas sel item bisa menyatu dengan baris sebelumnya pada
+   * innerText, jadi qty tidak tampil sebagai baris tersendiri dan
+   * pagar SKU lemah menolak itemnya). Hanya pola kali di akhir
+   * baris yang diterima, angka lain di akhir nama tidak ditangkap.
+   * Mengembalikan { text, qty } dengan text sudah dibersihkan dari
+   * qty menyatu, atau null bila tidak ada pola itu.
+   */
+  function splitTrailingQty(line) {
+    var m = String(line || '').match(/^(.+?)\s*[×x]\s*(\d{1,3})$/i);
+    if (!m) return null;
+    var text = m[1].trim();
+    var qty = parseInt(m[2], 10);
+    if (text.length < 2 || qty < 1) return null;
+    // Baris harga dan label tidak pernah membawa qty menyatu.
+    if (isPriceLabelLine(text) || /^(?:IDR|Rp)\b/i.test(text)) return null;
+    return { text: text, qty: qty };
+  }
+
+  function stripTrailingQty(line) {
+    var split = splitTrailingQty(line);
+    return split ? split.text : line;
+  }
+
+  function lineHasQty(line) {
+    return isQtyLine(line) || Boolean(splitTrailingQty(line));
+  }
+
   // Qty angka telanjang hanya diterima di segmen item sesudah SKU atau
   // Unit Price, nilainya kecil, dan barisnya bukan harga atau tanggal.
   function bareQtyInSegment(lines, start, end, skuIndex) {
@@ -713,7 +760,7 @@
       if (labeledNearby) continue;
       var qtyNearby = false;
       for (var q = u + 1; q < Math.min(u + 7, sectionEnd); q++) {
-        if (isQtyLine(lines[q])) { qtyNearby = true; break; }
+        if (lineHasQty(lines[q])) { qtyNearby = true; break; }
         if (UNIT_PRICE_RE.test(lines[q])) break;
       }
       // Qty juga bisa tampil sebelum SKU, di kanan atas sel item
@@ -721,7 +768,7 @@
       // sebelumnya atau batas item, jangan menyeberang ke item lain.
       if (!qtyNearby) {
         for (var b = u - 1; b > previousUnitPriceIndex && b >= sectionStart; b--) {
-          if (isQtyLine(lines[b])) { qtyNearby = true; break; }
+          if (lineHasQty(lines[b])) { qtyNearby = true; break; }
           if (isItemBoundaryLine(lines[b])) break;
         }
       }
@@ -729,7 +776,7 @@
       for (var d = 1; d <= 4; d++) {
         var index = u - d;
         if (index < sectionStart) break;
-        var line = lines[index];
+        var line = stripTrailingQty(lines[index]);
         if (isQtyLine(line) || isPriceLabelLine(line) ||
             isItemBoundaryLine(line)) break;
         var score = bareSkuScore(line);
@@ -744,12 +791,23 @@
         // varian dan SKU sebenarnya adalah baris di atasnya. SKU
         // berstrip berspasi dan SKU bundling memakai pagar yang
         // sama; bundling disimpan dalam bentuk kanonisnya.
-        if (!score && d <= 2 && qtyNearby) {
-          var above = index > sectionStart ? lines[index - 1] : '';
+        // Jarak tiga baris hanya diterima bila dua baris di antara
+        // SKU dan Unit Price adalah varian yang terduplikasi persis
+        // dua baris, misalnya varian yang sama tampil dua kali
+        // berurutan. Tanpa duplikat itu posisi tiga baris tetap
+        // ditolak, seperti uji posisi salah sebelumnya.
+        var duplicatedVariantBetween = d === 3 &&
+          stripTrailingQty(lines[u - 2]) ===
+            stripTrailingQty(lines[u - 1]) &&
+          !isQtyLine(lines[u - 1]) && !isPriceLabelLine(lines[u - 1]) &&
+          !isItemBoundaryLine(lines[u - 1]);
+        if (!score && (d <= 2 || duplicatedVariantBetween) && qtyNearby) {
+          var above = index > sectionStart
+            ? stripTrailingQty(lines[index - 1]) : '';
           var aboveIsSkuLike = bareSkuScore(above) || weakSkuScore(above) ||
             spacedSkuScore(above) || hyphenSpacedSkuScore(above) ||
             bundleSkuCanonical(above);
-          if (d === 2 || !aboveIsSkuLike) {
+          if (d >= 2 || !aboveIsSkuLike) {
             var bundle = bundleSkuCanonical(line);
             if (bundle) {
               score = 48;
@@ -838,13 +896,24 @@
    * varian atau field lain.
    */
   function productNameBefore(lines, skuIndex, segmentStart) {
+    // Awal segmen item bisa sebelum SKU walau nama lengkap tidak
+    // ketemu: qty berdiri sendiri dan nama terpotong berelipsis
+    // yang ditemui selama pencarian mundur adalah milik item ini,
+    // jadi segmen dimulai dari baris paling awal di antara keduanya
+    // supaya qty-nya tidak terbuang. Pencarian berhenti di baris
+    // harga item sebelumnya, jadi qty item sebelumnya tidak ikut.
+    var qtyHint = skuIndex;
+    var ellipsisHint = skuIndex;
     for (var i = skuIndex - 1; i >= segmentStart; i--) {
-      var line = lines[i];
+      var line = stripTrailingQty(lines[i]);
       // Qty bisa tampil di antara nama produk dan SKU, di kanan atas
       // sel item antarmuka Indonesia. Lewati qty, jangan berhenti,
       // supaya nama di atasnya tetap ketemu. Baris harga item
       // sebelumnya tetap jadi batas berhenti.
-      if (isQtyLine(line)) continue;
+      if (isQtyLine(line)) {
+        if (i < qtyHint) qtyHint = i;
+        continue;
+      }
       if (isPriceLabelLine(line) ||
           line === ITEM_DETAILS_START || line === ITEM_DETAILS_END ||
           /^Order Value\s*[:：]/i.test(line)) break;
@@ -863,9 +932,23 @@
       if (hyphenSpacedSkuScore(line)) continue;
       if (bundleSkuCanonical(line)) continue;
       // Nama terpotong berelipsis adalah duplikat versi lengkapnya.
-      if (/(\.\.\.|…)\s*$/.test(line)) continue;
+      // Bila versi lengkapnya tidak tampil, baris ini tetap awal
+      // segmen item supaya qty di sekitarnya ikut terbaca.
+      if (/(\.\.\.|…)\s*$/.test(line)) {
+        if (i < ellipsisHint) ellipsisHint = i;
+        continue;
+      }
       if (line.length < 3) continue;
       return { name: line, index: i };
+    }
+    // Qty berdiri sendiri sebelum SKU hanya awal segmen bila ada
+    // nama terpotong di sekitarnya atau ini item pertama. Pada
+    // item berikutnya tanpa nama, qty itu milik item sebelumnya
+    // yang tampil sesudah Unit Price-nya, jadi segmen tetap mulai
+    // di SKU dan qty item ini dicari sesudah harga seperti biasa.
+    if (ellipsisHint < skuIndex) return { name: '', index: ellipsisHint };
+    if (segmentStart === 0 && qtyHint < skuIndex) {
+      return { name: '', index: qtyHint };
     }
     return { name: '', index: skuIndex };
   }
@@ -896,9 +979,10 @@
   function variantInSegment(lines, start, end, skuIndex) {
     for (var i = start; i < end; i++) {
       var m = lines[i].match(/^(?:Variant|Varian)\s*:\s*(.+)$/i);
-      if (m) return cleanVariant(m[1]);
+      if (m) return cleanVariant(stripTrailingQty(m[1].trim()));
     }
-    var after = lines[skuIndex + 1];
+    var after = lines[skuIndex + 1] != null
+      ? stripTrailingQty(lines[skuIndex + 1]) : lines[skuIndex + 1];
     if (after && after !== '--' && !isPriceLine(after) && !isQtyLine(after) &&
         !/^(SKU|Paid|Prepaid|Dibayar|Dibuat)\b/i.test(after) &&
         !isPriceLabelLine(after) &&
@@ -930,6 +1014,16 @@
       for (var i = group.start; i < segmentEnd; i++) {
         var q = qtyInLine(lines[i]);
         if (q != null) { qty = q; break; }
+      }
+      // Qty menyatu di akhir baris nama produk, SKU, atau varian.
+      // Dibatasi baris-baris itu saja supaya angka kali di kolom
+      // lain sesudah segmen item tidak tertangkap.
+      if (qty == null) {
+        for (var t = group.start;
+             t < Math.min(group.skuIndex + 2, segmentEnd); t++) {
+          var trailing = splitTrailingQty(lines[t]);
+          if (trailing) { qty = trailing.qty; break; }
+        }
       }
       if (qty == null) {
         qty = bareQtyInSegment(lines, group.start, segmentEnd, group.skuIndex);
@@ -1398,6 +1492,8 @@
   }
 
   var api = {
+    PARSER_VERSION: PARSER_VERSION,
+    splitTrailingQty: splitTrailingQty,
     normalizeLines: normalizeLines,
     parseCountsFromText: parseCountsFromText,
     expectedShown: expectedShown,

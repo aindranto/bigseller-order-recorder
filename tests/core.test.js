@@ -241,3 +241,13 @@ test('order tidak lengkap dilewati, order lengkap tetap dicatat', async () => {
   assert.equal(result.skippedCount, 1);
   assert.match(result.message, /1 order dilewati.*260101ABC12345/);
 });
+
+test('versi parser beda berhenti dengan pesan menyegarkan tab', () => {
+  assert.equal(core.parserVersionError('0.2.10', '0.2.10'), null);
+  const beda = core.parserVersionError('0.2.9', '0.2.10');
+  assert.match(beda, /parser versi 0\.2\.9/);
+  assert.match(beda, /extension versi 0\.2\.10/);
+  assert.match(beda, /Segarkan tab All Orders/);
+  assert.match(core.parserVersionError('', '0.2.10'), /Segarkan tab/);
+  assert.match(core.parserVersionError(undefined, '0.2.10'), /Segarkan tab/);
+});

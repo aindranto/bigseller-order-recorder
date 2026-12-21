@@ -135,6 +135,7 @@
       }
       return {
         ok: true,
+        parserVersion: parser.PARSER_VERSION,
         orders: result.orders,
         skipped: result.skipped || [],
         warnings: warnings
@@ -167,45 +168,97 @@
       if (parsed.order) orders.push(parsed.order);
       else skipped.push(parsed.skipped);
     });
-    return { counts: counts, orders: orders, skipped: skipped };
+    return {
+      counts: counts,
+      orders: orders,
+      skipped: skipped,
+      diagnostics: {
+        rowCount: rowElements().length,
+        visibilityState: document.visibilityState
+      }
+    };
   }
 
   /*
-   * Wadah gulir daftar order. Daftar tervirtualisasi bisa bergulir di
-   * jendela atau di wadah dalam. Pilih leluhur bisa-gulir tertinggi
-   * dari baris order pertama, selain itu gulir jendela.
+   * Wadah gulir daftar order. Daftar tervirtualisasi bisa bergulir
+   * di wadah dalam, wadah luar, atau jendela. Kandidat leluhur
+   * baris order pertama disusun terdalam dulu lewat
+   * BOR_SYNC.scrollTargetOrder, lalu digulir bergantian sambil
+   * pengumpul memeriksa perubahan baris. Dulu wadah dengan
+   * clientHeight terbesar yang dipilih, yaitu wadah terluar, dan
+   * menggesernya tidak memunculkan baris baru (temuan lapangan 21
+   * Desember 2026, sinkron berhenti di 14 dari 100 order). Setiap
+   * geseran mengirim event scroll supaya virtualizer yang
+   * mendengarkan event itu memuat baris berikutnya.
    */
-  function scrollContainer() {
+  var scrollRotation = 0;
+
+  function scrollCandidates() {
     var rows = rowElements();
-    var node = rows.length ? rows[0] : null;
-    var best = null;
+    var node = rows.length ? rows[0].parentElement : null;
+    var candidates = [];
     while (node && node !== document.body) {
-      if (node.scrollHeight > node.clientHeight + 40 &&
-          node.clientHeight > 200) {
-        if (!best || node.clientHeight > best.clientHeight) best = node;
-      }
+      candidates.push(node);
       node = node.parentElement;
     }
-    return best;
+    return candidates;
+  }
+
+  function dispatchScroll(target) {
+    try {
+      target.dispatchEvent(new Event('scroll', { bubbles: true }));
+    } catch (ignore) {
+      // Event scroll hanya pemicu virtualizer, kegagalannya tidak
+      // menghentikan pengumpulan.
+    }
   }
 
   function scrollStep() {
-    var container = scrollContainer();
-    if (container) {
+    var candidates = scrollCandidates();
+    var order = sync.scrollTargetOrder(candidates.map(function (node) {
+      return {
+        clientHeight: node.clientHeight,
+        scrollHeight: node.scrollHeight
+      };
+    }));
+    var targetIndex = order[scrollRotation % order.length];
+    scrollRotation += 1;
+    var rowCount = rowElements().length;
+    if (targetIndex >= 0 && candidates[targetIndex]) {
+      var container = candidates[targetIndex];
       var before = container.scrollTop;
-      container.scrollTop = before + Math.max(300, container.clientHeight * 0.8);
+      container.scrollTop = before +
+        Math.max(300, container.clientHeight * 0.8);
+      dispatchScroll(container);
       var maxTop = container.scrollHeight - container.clientHeight;
-      return { atBottom: container.scrollTop >= maxTop - 4 };
+      return {
+        atBottom: container.scrollTop >= maxTop - 4,
+        container: 'dalam-' + (targetIndex + 1),
+        scrollTopBefore: Math.round(before),
+        scrollTopAfter: Math.round(container.scrollTop),
+        rowCount: rowCount
+      };
     }
     var doc = document.documentElement;
+    var windowBefore = window.scrollY;
     window.scrollBy(0, Math.max(300, window.innerHeight * 0.8));
+    dispatchScroll(window);
+    dispatchScroll(document);
     var maxWindowTop = doc.scrollHeight - window.innerHeight;
-    return { atBottom: window.scrollY >= maxWindowTop - 4 };
+    return {
+      atBottom: window.scrollY >= maxWindowTop - 4,
+      container: 'jendela',
+      scrollTopBefore: Math.round(windowBefore),
+      scrollTopAfter: Math.round(window.scrollY),
+      rowCount: rowCount
+    };
   }
 
   function scrollToTop() {
-    var container = scrollContainer();
-    if (container) container.scrollTop = 0;
+    scrollRotation = 0;
+    scrollCandidates().forEach(function (node) {
+      if (node.scrollTop) node.scrollTop = 0;
+    });
     window.scrollTo(0, 0);
   }
 
@@ -250,6 +303,7 @@
       readSnapshot: syncSnapshot,
       scrollStep: scrollStep,
       clickNext: clickNextPage,
+      visibilityState: function () { return document.visibilityState; },
       onProgress: function (progress) {
         try {
           chrome.runtime.sendMessage({
@@ -263,6 +317,7 @@
     }, range, {}).then(function (result) {
       return {
         ok: true,
+        parserVersion: parser.PARSER_VERSION,
         orders: result.orders,
         stats: result.stats
       };

@@ -1067,3 +1067,107 @@ test('SKU bundling berdampingan item biasa, nama produk tidak tertukar', () => {
     }
   ]);
 });
+
+test('qty menyatu, varian duplikat, nama terpotong: SKU huruf berstrip terbaca', () => {
+  // Bentuk sel item temuan lapangan 21 Des 2026 sesudah 0.2.9
+  // terpasang dan browser direstart, semua sintetis.
+  const lines = fixtureLines('order-qty-menyatu-varian-duplikat.html');
+  const blocks = parser.segmentLinesByBsMarker(lines);
+  assert.equal(blocks.length, 3);
+  const parsed = blocks.map((block) =>
+    parser.parseOrderBlockSafe(block, { allowMissingPaid: true }));
+  assert.deepEqual(parsed.map((entry) => entry.skipped), [null, null, null]);
+  assert.deepEqual(parsed[0].order.items, [{
+    sku: 'ABC-DE-FGH',
+    productName: 'Produk Contoh Pelindung Tablet Ukuran Besar',
+    variant: 'Ukuran Tablet 11/10.9',
+    qty: 1,
+    unitPrice: 150000
+  }]);
+  assert.deepEqual(parsed[1].order.items, [{
+    sku: 'JKL-MN-OPQ',
+    productName: 'Produk Contoh Pelindung Tablet',
+    variant: 'Ukuran Tablet 11/10.9',
+    qty: 1,
+    unitPrice: 150000
+  }]);
+  // Nama hanya versi terpotong: nama produk kosong, tetapi qty
+  // sebelum SKU tetap terbaca dan item tidak gagal kurang qty.
+  assert.deepEqual(parsed[2].order.items, [{
+    sku: 'RST-UV-WXY',
+    productName: '',
+    variant: 'Hitam',
+    qty: 2,
+    unitPrice: 150000
+  }]);
+  assert.equal(parser.PARSER_VERSION, '0.2.10');
+});
+
+test('qty menyatu di baris SKU dan varian dikenali, teks dibersihkan', () => {
+  const base = [
+    'BS00SYN000943', 'TikTok: Toko Sintetis', 'Item details:',
+    'Produk Contoh Pelindung Tablet'
+  ];
+  const tail = [
+    'Akhir Item details', 'SYNTHETIC12383',
+    'Paid 21 Dec 2026 10:00', 'TikTok-ID-J&T Express',
+    'Completed', 'Completed'
+  ];
+  const skuQty = parser.parseOrderBlock(base.concat([
+    'ABC-DE-FGH ×2', 'Hitam', 'Unit Price: IDR 150,000'
+  ], tail));
+  assert.deepEqual(skuQty.items, [{
+    sku: 'ABC-DE-FGH',
+    productName: 'Produk Contoh Pelindung Tablet',
+    variant: 'Hitam',
+    qty: 2,
+    unitPrice: 150000
+  }]);
+
+  const varianQty = parser.parseOrderBlock(base.concat([
+    'ABC-DE-FGH', 'Hitam ×3', 'Unit Price: IDR 150,000'
+  ], tail));
+  assert.equal(varianQty.items[0].variant, 'Hitam');
+  assert.equal(varianQty.items[0].qty, 3);
+
+  // Angka lain di akhir baris bukan qty menyatu.
+  assert.equal(parser.splitTrailingQty('Produk Contoh Ukuran 11'), null);
+  assert.equal(parser.splitTrailingQty('Unit Price: IDR 150,000'), null);
+  assert.deepEqual(parser.splitTrailingQty('Produk Contoh ×12'),
+    { text: 'Produk Contoh', qty: 12 });
+});
+
+test('SKU lemah jarak tiga hanya diterima bila varian terduplikasi', () => {
+  const base = [
+    'BS00SYN000944', 'TikTok: Toko Sintetis', 'Item details:',
+    'Produk Contoh Pelindung Tablet', '×1'
+  ];
+  const tail = [
+    'Akhir Item details', 'SYNTHETIC12384',
+    'Paid 21 Dec 2026 10:00', 'TikTok-ID-J&T Express',
+    'Completed', 'Completed'
+  ];
+  // Dua baris antara yang berbeda tetap posisi salah.
+  const beda = parser.parseOrderBlockSafe(base.concat([
+    'ABC-DE-FGH', 'Ukuran Tablet 11/10.9', 'Catatan Kemasan',
+    'Unit Price: IDR 150,000'
+  ], tail), { allowMissingPaid: true });
+  assert.equal(beda.order, null);
+  assert.match(beda.skipped.reason, /kurang: item/);
+
+  // Varian berstrip terduplikasi tetap bukan SKU.
+  const varianBerStrip = parser.parseOrderBlockSafe(base.concat([
+    'BLACK-WHITE', 'Hitam', 'Hitam', 'Unit Price: IDR 150,000'
+  ], tail), { allowMissingPaid: true });
+  assert.equal(varianBerStrip.order, null);
+  assert.match(varianBerStrip.skipped.reason, /kurang: item/);
+
+  // Nama terpotong dengan qty menyatu di baris yang sama.
+  const terpotong = parser.parseOrderBlock([
+    'BS00SYN000945', 'TikTok: Toko Sintetis', 'Item details:',
+    'Produk Contoh Pelindung Tablet Ukuran... ×1',
+    'ABC-DE-FGH', 'Hitam', 'Unit Price: IDR 150,000'
+  ].concat(tail));
+  assert.equal(terpotong.items[0].qty, 1);
+  assert.equal(terpotong.items[0].productName, '');
+});

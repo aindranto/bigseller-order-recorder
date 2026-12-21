@@ -402,6 +402,24 @@
     return next;
   }
 
+  /*
+   * Periksa versi parser yang dilaporkan content script terhadap
+   * versi manifest. Tab All Orders yang dibuka sebelum update
+   * extension tetap menjalankan content script lama, jadi hasil
+   * bacanya bisa memakai parser lama tanpa terlihat. Bila versi
+   * berbeda atau tidak dilaporkan, kembalikan pesan yang menyuruh
+   * menyegarkan tab; pemanggil berhenti sebelum mencatat apa pun.
+   * Mengembalikan null bila versi cocok.
+   */
+  function parserVersionError(reportedVersion, manifestVersion) {
+    if (reportedVersion && manifestVersion &&
+        reportedVersion === manifestVersion) return null;
+    return 'Tab All Orders masih menjalankan parser versi ' +
+      (reportedVersion || 'lama') + ', sedangkan extension versi ' +
+      (manifestVersion || 'baru') + '. Segarkan tab All Orders, ' +
+      'lalu ulangi. Tidak ada yang dicatat dari bacaan ini.';
+  }
+
   function appendLog(log, entry) {
     var next = (log || []).concat([entry]);
     if (next.length > LOG_LIMIT) next = next.slice(next.length - LOG_LIMIT);
@@ -441,6 +459,7 @@
     RANGE_LIMIT_DAYS: RANGE_LIMIT_DAYS,
     SEND_BATCH_SIZE: SEND_BATCH_SIZE,
     appendLog: appendLog,
+    parserVersionError: parserVersionError,
     notificationText: notificationText,
     MONITOR_TAB_NOT_FOUND: MONITOR_TAB_NOT_FOUND,
     isAllOrdersUrl: isAllOrdersUrl,

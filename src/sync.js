@@ -12,7 +12,12 @@
  * - readSnapshot(): { counts, orders } hasil baca halaman saat ini.
  *   orders sudah diparse, termasuk order tanpa tanggal bayar.
  * - scrollStep(): menggulir daftar satu tahap, mengembalikan
- *   { atBottom: boolean }.
+ *   { atBottom: boolean } dan boleh membawa diagnostik aman
+ *   { container, scrollTopBefore, scrollTopAfter, rowCount }.
+ * - visibilityState(): opsional, 'visible' atau 'hidden'. Tab
+ *   tersembunyi ditunggu sebentar lalu sinkron berhenti sebagai
+ *   hasil sebagian dengan pesan jelas, bukan dinyatakan daftar
+ *   tidak lengkap.
  * - clickNext(): mengklik tombol Next yang dikenali pasti,
  *   mengembalikan true bila klik terjadi, false bila tombol tidak
  *   dikenali. Tidak pernah menebak klik.
@@ -52,6 +57,31 @@
     return null;
   }
 
+  /*
+   * Urutan sasaran gulir dari kandidat wadah leluhur baris order.
+   * candidates disusun dari leluhur terdekat (terdalam) ke terluar,
+   * tiap kandidat { clientHeight, scrollHeight }. Wadah yang
+   * benar-benar bisa digulir diurutkan terdalam dulu, karena daftar
+   * tervirtualisasi bergulir di wadah dalam; menggeser wadah terluar
+   * terbesar tidak memunculkan baris baru (temuan lapangan 21
+   * Desember 2026, sinkron berhenti di 14 dari 100 order). Indeks
+   * -1 adalah jendela, sasaran terakhir. Pemanggil menggulir
+   * bergantian mengikuti urutan ini sambil memeriksa perubahan
+   * baris, jadi wadah mana pun yang menggerakkan daftar ketemu.
+   */
+  function scrollTargetOrder(candidates) {
+    var order = [];
+    (candidates || []).forEach(function (candidate, index) {
+      if (!candidate) return;
+      if (candidate.scrollHeight > candidate.clientHeight + 40 &&
+          candidate.clientHeight > 200) {
+        order.push(index);
+      }
+    });
+    order.push(-1);
+    return order;
+  }
+
   function paidDateKey(order) {
     return order && order.paidAt ? String(order.paidAt).slice(0, 10) : '';
   }
@@ -74,6 +104,13 @@
     var maxPages = opts.maxPages || 50;
     var maxScrollStepsPerPage = opts.maxScrollStepsPerPage || 200;
     var staleLimit = opts.staleLimit || 4;
+    // Batas tanpa baris baru pada satu halaman sebelum sinkron
+    // menyerah sebagai hasil sebagian. Dulu hanya 4 langkah gulir
+    // sekitar 2,8 detik, terlalu pendek untuk virtualisasi yang
+    // lambat memuat baris. Sekarang 18 detik dengan percobaan ulang
+    // di posisi yang sama, tetap di dalam batas keseluruhan.
+    var staleTimeoutMs = opts.staleTimeoutMs || 18000;
+    var hiddenTimeoutMs = opts.hiddenTimeoutMs || 20000;
     var readyTimeoutMs = opts.readyTimeoutMs || 20000;
     var zeroAcceptMs = opts.zeroAcceptMs || 10000;
     var stepDelayMs = opts.stepDelayMs == null ? 700 : opts.stepDelayMs;
@@ -97,11 +134,81 @@
       reachedStart: false,
       listExhausted: false,
       skippedCount: 0,
-      skippedOrders: []
+      skippedOrders: [],
+      incomplete: false,
+      incompleteReason: '',
+      warnings: []
     };
+    var lastScrollResult = null;
+    var lastRowCount = null;
     var skippedByKey = {};
 
     function noteProgress() { lastProgressAt = now(); }
+
+    function diagnosticsText() {
+      var parts = [];
+      if (lastScrollResult) {
+        if (lastScrollResult.container) {
+          parts.push('wadah gulir ' + lastScrollResult.container);
+        }
+        if (lastScrollResult.scrollTopBefore != null &&
+            lastScrollResult.scrollTopAfter != null) {
+          parts.push('posisi gulir ' + lastScrollResult.scrollTopBefore +
+            ' ke ' + lastScrollResult.scrollTopAfter);
+        }
+        parts.push('atBottom ' + (lastScrollResult.atBottom ? 'ya' : 'tidak'));
+      }
+      if (lastRowCount != null) parts.push('baris DOM ' + lastRowCount);
+      return parts.length ? ' Diagnostik: ' + parts.join(', ') + '.' : '';
+    }
+
+    // Tandai sinkron tidak lengkap. Hasil yang sudah terkumpul tetap
+    // dikembalikan untuk dikirim, karena upsert aman dari dobel;
+    // statusnya wajib tetap tidak lengkap dan menyuruh ulangi.
+    function markIncomplete(reason) {
+      if (!stats.incomplete) {
+        stats.incomplete = true;
+        stats.incompleteReason = reason;
+        stats.warnings.push(
+          reason + ' Hasil sebagian yang sudah terkumpul tetap ' +
+          'dikirim. Ulangi sinkron untuk melengkapinya, sinkron ' +
+          'ulang aman, baris tidak dobel.'
+        );
+      }
+    }
+
+    function tabHidden() {
+      return Boolean(adapter.visibilityState) &&
+        adapter.visibilityState() === 'hidden';
+    }
+
+    /*
+     * Tunggu tab sinkron terlihat lagi. Virtualizer yang bergantung
+     * pada render berhenti memuat baris di tab tersembunyi, jadi
+     * menggulir terus di sana hanya membuang waktu dan menghasilkan
+     * tuduhan daftar tidak lengkap yang salah. Mengembalikan true
+     * bila tab terlihat, false bila tetap tersembunyi melewati
+     * hiddenTimeoutMs atau batas keseluruhan.
+     */
+    function waitVisible() {
+      if (!tabHidden()) return Promise.resolve(true);
+      var start = now();
+      function attempt() {
+        if (!tabHidden()) return Promise.resolve(true);
+        if (now() - start >= hiddenTimeoutMs ||
+            now() - startedAt >= overallTimeoutMs) {
+          return Promise.resolve(false);
+        }
+        return sleep(1000).then(attempt);
+      }
+      return attempt();
+    }
+
+    function hiddenReason() {
+      return 'Tab sinkron tidak terlihat selama sinkron berjalan, ' +
+        'jadi daftar berhenti memuat baris baru. Biarkan tab ' +
+        'sinkron tetap terlihat sampai sinkron selesai, lalu ulangi.';
+    }
 
     function checkDeadlines(phase) {
       lastPhase = phase || lastPhase;
@@ -111,7 +218,7 @@
           'Sinkron berhenti karena melewati batas waktu ' +
           Math.round(overallTimeoutMs / 1000) + ' detik pada tahap ' +
           lastPhase + '. Terkumpul ' + stats.collectedCount +
-          ' order, belum ada yang dikirim. Pastikan tab sinkron tetap ' +
+          ' order. Pastikan tab sinkron tetap ' +
           'terlihat selama sinkron, lalu ulangi. Sinkron ulang aman, ' +
           'baris tidak dobel.'
         );
@@ -121,7 +228,7 @@
           'Sinkron berhenti karena tidak ada kemajuan selama ' +
           Math.round(noProgressTimeoutMs / 1000) + ' detik pada tahap ' +
           lastPhase + '. Terkumpul ' + stats.collectedCount +
-          ' order, belum ada yang dikirim. Tab sinkron mungkin tertutup, ' +
+          ' order. Tab sinkron mungkin tertutup, ' +
           'tidak terlihat, atau daftar tidak memuat baris baru. ' +
           'Ulangi sinkron dan biarkan tabnya terlihat.'
         );
@@ -240,6 +347,7 @@
       var pageKeys = {};
       var staleSteps = 0;
       var steps = 0;
+      var lastGainAt = now();
 
       function notePageOrders(orders) {
         var added = 0;
@@ -262,51 +370,83 @@
 
       function step(snapshot) {
         checkDeadlines('membaca halaman ' + (stats.pagesRead + 1));
+        if (snapshot.diagnostics &&
+            snapshot.diagnostics.rowCount != null) {
+          lastRowCount = snapshot.diagnostics.rowCount;
+        }
         addSkipped(snapshot.skipped);
         addOrders(snapshot.orders);
         var newOnPage = notePageOrders(snapshot.orders);
+        if (newOnPage > 0 && steps > 0) lastGainAt = now();
         progress('reading');
         if (pageDone()) return Promise.resolve(snapshot);
         if (steps >= maxScrollStepsPerPage) {
-          throw new Error(
+          markIncomplete(
             'Pengguliran halaman ' + (stats.pagesRead + 1) +
-            ' tidak kunjung mencapai akhir daftar. Sinkron dibatalkan, ' +
-            'tidak ada yang dikirim dari halaman ini.'
+            ' tidak kunjung mencapai akhir daftar sesudah ' + steps +
+            ' tahap gulir, terbaca ' + Object.keys(pageKeys).length +
+            (expectedOnPage != null ? ' dari ' + expectedOnPage : '') +
+            ' order.' + diagnosticsText()
           );
+          return Promise.resolve(snapshot);
         }
-        steps += 1;
-        var scrollResult = adapter.scrollStep() || {};
-        return sleep(stepDelayMs).then(function () {
-          checkDeadlines('menggulir halaman ' + (stats.pagesRead + 1));
-          var next = adapter.readSnapshot();
-          addSkipped(next.skipped);
-          var before = Object.keys(pageKeys).length;
-          addOrders(next.orders);
-          notePageOrders(next.orders);
-          var gained = Object.keys(pageKeys).length - before;
-          if (gained > 0 || newOnPage > 0 && steps === 1) {
-            staleSteps = 0;
-          } else {
-            staleSteps += 1;
+        return waitVisible().then(function (visible) {
+          if (!visible) {
+            markIncomplete(hiddenReason() + diagnosticsText());
+            return snapshot;
           }
-          progress('reading');
-          if (pageDone()) return next;
-          if (scrollResult.atBottom && staleSteps >= 2 &&
-              expectedOnPage == null) return next;
-          if (staleSteps >= staleLimit) {
-            if (expectedOnPage != null &&
-                Object.keys(pageKeys).length < expectedOnPage &&
-                !passedStart()) {
-              throw new Error(
-                'Halaman ' + (stats.pagesRead + 1) + ' hanya terbaca ' +
-                Object.keys(pageKeys).length + ' dari ' + expectedOnPage +
-                ' order dan guliran tidak memunculkan baris baru. ' +
-                'Sinkron dinyatakan tidak lengkap dan dibatalkan.'
-              );
+          steps += 1;
+          var scrollResult = adapter.scrollStep() || {};
+          lastScrollResult = scrollResult;
+          if (scrollResult.rowCount != null) {
+            lastRowCount = scrollResult.rowCount;
+          }
+          return sleep(stepDelayMs).then(function () {
+            checkDeadlines('menggulir halaman ' + (stats.pagesRead + 1));
+            var next = adapter.readSnapshot();
+            if (next.diagnostics && next.diagnostics.rowCount != null) {
+              lastRowCount = next.diagnostics.rowCount;
             }
-            return next;
-          }
-          return step(next);
+            addSkipped(next.skipped);
+            var before = Object.keys(pageKeys).length;
+            addOrders(next.orders);
+            notePageOrders(next.orders);
+            var gained = Object.keys(pageKeys).length - before;
+            if (gained > 0) {
+              staleSteps = 0;
+              lastGainAt = now();
+            } else {
+              staleSteps += 1;
+            }
+            progress('reading');
+            if (pageDone()) return next;
+            if (scrollResult.atBottom && staleSteps >= 2 &&
+                expectedOnPage == null) return next;
+            // Menyerah hanya sesudah staleTimeoutMs tanpa baris
+            // baru, bukan sesudah beberapa langkah saja. Selama
+            // menunggu, guliran diulang di posisi yang sama dan
+            // bergantian wadah, jadi virtualisasi lambat tetap
+            // punya kesempatan memuat baris. staleLimit tetap
+            // syarat langkah minimal supaya batas waktu yang sangat
+            // pendek di uji tidak menyerah pada langkah pertama.
+            var staleForMs = now() - lastGainAt;
+            if (staleSteps >= staleLimit && staleForMs >= staleTimeoutMs) {
+              if (expectedOnPage != null &&
+                  Object.keys(pageKeys).length < expectedOnPage &&
+                  !passedStart()) {
+                markIncomplete(
+                  'Halaman ' + (stats.pagesRead + 1) + ' hanya terbaca ' +
+                  Object.keys(pageKeys).length + ' dari ' + expectedOnPage +
+                  ' order dan guliran tidak memunculkan baris baru ' +
+                  'selama ' + Math.round(staleTimeoutMs / 1000) +
+                  ' detik. Sinkron dinyatakan tidak lengkap.' +
+                  diagnosticsText()
+                );
+              }
+              return next;
+            }
+            return step(next);
+          });
         });
       }
 
@@ -360,6 +500,7 @@
         var pagination = (lastSnapshot.counts || {}).pagination ||
           (snapshot.counts || {}).pagination || null;
         stats.reachedStart = passedStart();
+        if (stats.incomplete) return finish();
         var hasNextPage = pagination && pagination.end < pagination.total;
         if (!hasNextPage) {
           stats.listExhausted = true;
@@ -367,21 +508,23 @@
         }
         if (stats.reachedStart) return finish();
         if (stats.pagesRead >= maxPages) {
-          throw new Error(
+          markIncomplete(
             'Sinkron mencapai batas ' + maxPages + ' halaman sebelum ' +
             'tanggal mulai tercapai. Persempit rentang tanggal lalu ulangi.'
           );
+          return finish();
         }
         progress('next-page');
         var clicked = adapter.clickNext();
         if (!clicked) {
-          throw new Error(
+          markIncomplete(
             'Tombol Next Page tidak dikenali dengan pasti, jadi tidak ada ' +
             'klik yang dilakukan. Sinkron berhenti di halaman ' +
-            stats.pagesRead + ' dan belum mengirim apa pun. ' +
-            'Persempit rentang tanggal supaya cukup di halaman yang terbaca, ' +
-            'atau laporkan bentuk tombol paginasinya untuk diperbaiki.'
+            stats.pagesRead + '. Persempit rentang tanggal supaya cukup ' +
+            'di halaman yang terbaca, atau laporkan bentuk tombol ' +
+            'paginasinya untuk diperbaiki.'
           );
+          return finish();
         }
         return waitNextPage(pagination.start).then(readPages);
       });
@@ -408,7 +551,19 @@
     // Bungkus jadi penolakan Promise supaya pemanggil selalu menerima
     // jawaban, tidak menggantung menunggu pesan yang tidak terkirim.
     try {
-      return run();
+      return run().catch(function (error) {
+        // Kegagalan sesudah ada order terkumpul, misalnya batas
+        // waktu atau tanpa kemajuan, tidak membuang hasil sebagian:
+        // order terkumpul dikirim bertanda tidak lengkap. Kegagalan
+        // sebelum apa pun terkumpul tetap error seperti semula.
+        if (collectedOrder.length) {
+          markIncomplete(
+            String(error && error.message || error) + diagnosticsText()
+          );
+          return finish();
+        }
+        throw error;
+      });
     } catch (error) {
       return Promise.reject(error);
     }
@@ -578,6 +733,7 @@
 
   var api = {
     findNextCandidate: findNextCandidate,
+    scrollTargetOrder: scrollTargetOrder,
     collectRange: collectRange,
     collectRecent: collectRecent
   };
