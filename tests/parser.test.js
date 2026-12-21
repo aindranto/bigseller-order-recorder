@@ -824,3 +824,109 @@ test('SKU bentuk lemah hanya diterima dengan konteks qty dan Unit Price', () => 
   assert.equal(kataVarian.order, null);
   assert.match(kataVarian.skipped.reason, /kurang: item/);
 });
+
+test('SKU huruf berstrip tanpa angka terbaca, harga dari Unit Price bukan diskon', () => {
+  // Bentuk sel item temuan lapangan 21 Des 2026, semua sintetis.
+  // Sebelumnya order terbayar ini dilewati karena tidak lengkap.
+  const lines = fixtureLines('order-sku-huruf-strip.html');
+  const blocks = parser.segmentLinesByBsMarker(lines);
+  assert.equal(blocks.length, 1);
+  const parsed = parser.parseOrderBlockSafe(blocks[0], { allowMissingPaid: true });
+  assert.equal(parsed.skipped, null);
+  assert.equal(parsed.order.systemStatus, 'Completed');
+  assert.deepEqual(parsed.order.items, [{
+    sku: 'ABC-DE-FGH',
+    productName: 'Produk Contoh Pelindung Tablet Ukuran Besar',
+    variant: 'Ukuran Tablet 11/10.9',
+    qty: 1,
+    unitPrice: 150000
+  }]);
+});
+
+test('SKU huruf berstrip hanya diterima dengan konteks qty dan posisi persis', () => {
+  const base = [
+    'BS00SYN000921', 'TikTok: Toko Sintetis', 'Item details:',
+    'Produk Contoh Pelindung Tablet', '×1'
+  ];
+  const tail = [
+    'Akhir Item details', 'SYNTHETIC12371',
+    'Paid 21 Dec 2026 10:00', 'TikTok-ID-J&T Express',
+    'Completed', 'Completed'
+  ];
+
+  // Tanpa varian, SKU berstrip persis sebelum Unit Price.
+  const tanpaVarian = parser.parseOrderBlock(base.concat([
+    'ABC-DE-FGH', 'Unit Price: IDR 150,000',
+    'Total Platform Discount: IDR 20,000',
+    'Total Store Discount: IDR 40,000'
+  ], tail));
+  assert.equal(tanpaVarian.items[0].sku, 'ABC-DE-FGH');
+  assert.equal(tanpaVarian.items[0].variant, '');
+  assert.equal(tanpaVarian.items[0].unitPrice, 150000);
+
+  // Tanpa qty item terbaca, token berstrip tidak ditangkap dan
+  // order terbayar tetap dilaporkan tidak lengkap.
+  const tanpaQty = parser.parseOrderBlockSafe([
+    'BS00SYN000922', 'TikTok: Toko Sintetis', 'Item details:',
+    'Produk Contoh Pelindung Tablet',
+    'ABC-DE-FGH', 'Ukuran Tablet 11/10.9', 'Unit Price: IDR 150,000'
+  ].concat(tail), { allowMissingPaid: true });
+  assert.equal(tanpaQty.order, null);
+  assert.match(tanpaQty.skipped.reason, /kurang: item/);
+
+  // Varian berstrip huruf semua bukan SKU, walau qty terbaca dan
+  // posisinya persis sebelum Unit Price.
+  const varianBerStrip = parser.parseOrderBlockSafe(base.concat([
+    'BLACK-WHITE', 'Unit Price: IDR 150,000'
+  ], tail), { allowMissingPaid: true });
+  assert.equal(varianBerStrip.order, null);
+  assert.match(varianBerStrip.skipped.reason, /kurang: item/);
+
+  // Token berstrip tiga baris sebelum Unit Price berada di posisi
+  // yang salah, tidak ditangkap walau qty terbaca.
+  const posisiSalah = parser.parseOrderBlockSafe(base.concat([
+    'ABC-DE-FGH', 'Ukuran Tablet 11/10.9', 'Catatan Kemasan',
+    'Unit Price: IDR 150,000'
+  ], tail), { allowMissingPaid: true });
+  assert.equal(posisiSalah.order, null);
+  assert.match(posisiSalah.skipped.reason, /kurang: item/);
+
+  // Nama kurir, layanan kirim, marketplace, dan status berstrip
+  // tidak tertangkap sebagai SKU.
+  for (const token of ['SPX-HEMAT', 'JNE-REGULER', 'SHIPPING-COMPLETED', 'TIKTOK-SHOP']) {
+    const hasil = parser.parseOrderBlockSafe(base.concat([
+      token, 'Unit Price: IDR 150,000'
+    ], tail), { allowMissingPaid: true });
+    assert.equal(hasil.order, null, token);
+    assert.match(hasil.skipped.reason, /kurang: item/, token);
+  }
+});
+
+test('SKU huruf berstrip item sebelumnya bukan nama produk atau varian item berikutnya', () => {
+  const order = parser.parseOrderBlock([
+    'BS00SYN000923', 'TikTok: Toko Sintetis', 'Item details:',
+    'Produk Contoh Pertama', '×1', 'ABC-DE-FGH', 'Hitam',
+    'Unit Price: IDR 150,000',
+    'Produk Contoh Kedua', '×2', 'JKL-MN-OPQ', 'Putih',
+    'Unit Price: IDR 200,000',
+    'Akhir Item details', 'SYNTHETIC12372',
+    'Paid 21 Dec 2026 10:00', 'TikTok-ID-J&T Express',
+    'Completed', 'Completed'
+  ]);
+  assert.deepEqual(order.items, [
+    {
+      sku: 'ABC-DE-FGH',
+      productName: 'Produk Contoh Pertama',
+      variant: 'Hitam',
+      qty: 1,
+      unitPrice: 150000
+    },
+    {
+      sku: 'JKL-MN-OPQ',
+      productName: 'Produk Contoh Kedua',
+      variant: 'Putih',
+      qty: 2,
+      unitPrice: 200000
+    }
+  ]);
+});

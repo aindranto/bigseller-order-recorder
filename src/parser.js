@@ -32,9 +32,10 @@
  *   diikuti varian, Unit Price, lalu qty. SKU telanjang dikenali dari
  *   konteks Unit Price dan qty di dekatnya, nama produk boleh kosong.
  * - SKU bisa angka pendek 3 sampai 4 digit atau huruf kapital semua
- *   tanpa angka (temuan 18 Desember 2026). Bentuk lemah itu hanya
- *   diterima di posisi SKU persis sebelum Unit Price dengan qty item
- *   terbaca di dekatnya. Order tanpa Paid disaring keluar sebelum
+ *   tanpa angka, termasuk segmen huruf kapital berstrip seperti
+ *   ABC-DE-FGH (temuan 18 dan 21 Desember 2026). Bentuk lemah itu
+ *   hanya diterima di posisi SKU persis sebelum Unit Price dengan
+ *   qty item terbaca di dekatnya. Order tanpa Paid disaring keluar sebelum
  *   validasi kelengkapan pada mode allowMissingPaid, jadi order
  *   belum dibayar tidak dilaporkan tidak lengkap.
  * - Antarmuka bisa Bahasa Indonesia atau Inggris, dan bisa berubah
@@ -520,13 +521,16 @@
   /*
    * Skor SKU bentuk lemah (temuan lapangan 18 Desember 2026): angka
    * pendek 3 sampai 4 digit dan huruf kapital semua tanpa angka.
-   * Bentuk ini di luar konteks tidak bisa dibedakan dari varian,
-   * ukuran, atau kata biasa, jadi pemakai hanya menerimanya di
-   * posisi SKU persis, satu atau dua baris sebelum Unit Price, dan
-   * hanya bila qty item terbaca di dekat Unit Price itu. Nama
-   * kurir, marketplace, status, dan kata varian lazim ditolak.
-   * Huruf kecil atau campuran tidak diterima: varian tampil begitu,
-   * SKU huruf semua yang terbukti kapital semua.
+   * Temuan 21 Desember 2026 menambah segmen huruf kapital berstrip
+   * tanpa angka, misalnya ABC-DE-FGH. Bentuk ini di luar konteks
+   * tidak bisa dibedakan dari varian, ukuran, atau kata biasa, jadi
+   * pemakai hanya menerimanya di posisi SKU persis, satu atau dua
+   * baris sebelum Unit Price, dan hanya bila qty item terbaca di
+   * dekat Unit Price itu. Nama kurir, marketplace, status, dan kata
+   * varian lazim ditolak, termasuk bila muncul sebagai segmen,
+   * supaya varian seperti BLACK-WHITE tidak tertangkap. Huruf
+   * kecil atau campuran tidak diterima: varian tampil begitu, SKU
+   * huruf semua yang terbukti kapital semua.
    */
   var VARIANT_WORDS = [
     'DEFAULT', 'BLACK', 'WHITE', 'HITAM', 'PUTIH', 'MERAH', 'BIRU',
@@ -535,9 +539,36 @@
     'PREPAID', 'NEW', 'SHIPPED', 'COMPLETED', 'CANCELED', 'CANCELLED',
     'UNPAID', 'PENDING', 'PROCESSED'
   ];
+  // Segmen yang menandai kurir, layanan kirim, atau status bila
+  // muncul di token berstrip huruf semua. Token seperti SPX-HEMAT,
+  // JNE-REGULER, atau SHIPPING-COMPLETED bukan SKU.
+  var NON_SKU_SEGMENTS = VARIANT_WORDS.concat([
+    'SPX', 'JNE', 'GRAB', 'GOJEK', 'GOSEND', 'ANTERAJA', 'SICEPAT',
+    'NINJA', 'HEMAT', 'REGULER', 'INSTANT', 'EXPRESS', 'CARGO',
+    'STANDARD', 'PRIORITAS', 'SAME', 'DAY', 'PROCESS', 'SHIPPING',
+    'TRANSIT', 'DELIVERED', 'AWAITING', 'READY', 'SHIPMENT',
+    'PICKUP', 'RETURN', 'REFUND', 'VOIDED'
+  ]);
+  function weakHyphenSkuScore(line) {
+    if (!line || line.length > 24) return 0;
+    // Dua sampai empat segmen huruf kapital, tiap segmen 2 sampai
+    // 8 huruf. Batas ketat ini menolak kata berstrip panjang dan
+    // segmen satu huruf yang lebih mirip singkatan varian.
+    if (!/^[A-Z]{2,8}(?:-[A-Z]{2,8}){1,3}$/.test(line)) return 0;
+    if (isShippingLine(line)) return 0;
+    var segments = line.split('-');
+    for (var i = 0; i < segments.length; i++) {
+      if (NON_SKU_SEGMENTS.indexOf(segments[i]) !== -1) return 0;
+      if (MARKETPLACES.some(function (name) {
+        return name.toUpperCase() === segments[i];
+      })) return 0;
+    }
+    return 42;
+  }
   function weakSkuScore(line) {
     if (!line) return 0;
     if (/^\d{3,4}$/.test(line)) return 42;
+    if (weakHyphenSkuScore(line)) return 42;
     if (!/^[A-Z]{4,20}$/.test(line)) return 0;
     if (VARIANT_WORDS.indexOf(line) !== -1) return 0;
     if (isShippingLine(line)) return 0;
@@ -749,6 +780,10 @@
       if (/^(Variant|Varian)\s*:/i.test(line)) continue;
       if (bareSkuScore(line) >= 35) continue;
       if (spacedSkuScore(line)) continue;
+      // SKU huruf berstrip item sebelumnya bukan nama produk item
+      // ini. Bentuk lemah lain tidak disaring di sini, karena kata
+      // kapital tunggal bisa memang varian atau nama pendek.
+      if (weakHyphenSkuScore(line)) continue;
       // Nama terpotong berelipsis adalah duplikat versi lengkapnya.
       if (/(\.\.\.|…)\s*$/.test(line)) continue;
       if (line.length < 3) continue;
@@ -790,7 +825,7 @@
         !/^(SKU|Paid|Prepaid|Dibayar|Dibuat)\b/i.test(after) &&
         !isPriceLabelLine(after) &&
         !isItemBoundaryLine(after) && bareSkuScore(after) < 35 &&
-        !spacedSkuScore(after) &&
+        !spacedSkuScore(after) && !weakHyphenSkuScore(after) &&
         after.length <= 60) {
       return cleanVariant(after);
     }

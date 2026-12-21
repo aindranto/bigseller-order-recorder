@@ -1,5 +1,11 @@
 # Catatan Versi
 
+## 0.2.8, 21 Desember 2026
+
+- SKU huruf kapital semua berstrip tanpa angka, misalnya ABC-DE-FGH, sekarang terbaca. Temuan lapangan: order terbayar berstatus Completed dilewati karena tidak lengkap, kurang item. Akarnya skor SKU telanjang mewajibkan angka dan jalur SKU huruf semua 0.2.7 hanya menerima huruf kapital tanpa pemisah, jadi segmen huruf berstrip tidak pernah dikenali. Dua baris diskon pada order itu bukan penyebabnya.
+- Bentuk berstrip ini digolongkan SKU lemah: dua sampai empat segmen huruf kapital, tiap segmen 2 sampai 8 huruf, total maksimal 24 karakter. Hanya diterima di posisi SKU persis, satu atau dua baris sebelum Unit Price, dan hanya bila qty item terbaca di dekatnya. Nama kurir, layanan kirim, marketplace, status, dan kata varian lazim ditolak termasuk sebagai segmen, jadi varian seperti BLACK-WHITE tidak tertangkap. SKU berstrip item sebelumnya juga tidak terbaca sebagai nama produk atau varian item berikutnya.
+- Apps Script tidak berubah. Memperbarui cukup menimpa folder extension dan memuat ulang sampai terbaca 0.2.8, tanpa ganti Kode.gs dan tanpa deploy ulang. Sesudah itu tekan Cek sekarang atau sinkron rentang supaya order terbayar yang sebelumnya terlewat tercatat.
+
 ## 0.2.7, 18 Desember 2026
 
 - SKU angka pendek dan SKU huruf kapital semua sekarang terbaca. Temuan lapangan: dua order terbayar dilewati karena tidak lengkap, kurang item. Akarnya skor SKU telanjang menolak angka di bawah 5 digit dan menolak token tanpa angka sama sekali, jadi SKU 4 digit dan SKU huruf semua tidak pernah dikenali walau posisinya persis di antara nama produk, varian, dan Unit Price.
