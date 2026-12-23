@@ -1,5 +1,13 @@
 # Catatan Versi
 
+## 0.2.12, 23 Desember 2026
+
+- SKU bertanda pagar bentuk huruf pagar angka, misalnya CONTOH#12345, sekarang terbaca. Temuan lapangan: sinkron rentang 21 Desember 2026 melewati satu order Completed karena kurang item, dan analisa langsung tab All Orders 23 Desember 2026 menunjukkan urutan teks sel itemnya nama produk, SKU bertanda pagar, varian, Unit Price titik dua fullwidth tanpa spasi, lalu qty paling akhir, tanpa baris diskon. Tanda pagar sebelumnya ditolak semua pola SKU, jadi itemnya dianggap tidak ada.
+- Bentuk berpagar digolongkan SKU lemah dengan pagar yang sama seperti bentuk lain: tepat satu tanda pagar di antara dua segmen alfanumerik, keseluruhan token memuat huruf dan angka, hanya diterima di posisi SKU persis satu atau dua baris sebelum Unit Price atau tiga baris bila varian terduplikasi persis, dan hanya bila qty item terbaca di segmen item yang sama. Pagar di awal atau akhir, pagar ganda, token tanpa angka, dan nama produk yang kebetulan berpagar tidak tertangkap. Segmen kurir, marketplace, status, dan kata varian ditolak.
+- Teks sel order itu juga memuat blok item yang sama terduplikasi lebih dari sekali walau tampilannya satu item. Blok terduplikasi digabung jadi tepat satu item per SKU, nama produk, varian, qty, dan harga satuan dari blok pertama yang terbaca.
+- SKU berpagar tidak bentrok dengan SKU bentuk lain. Uji multi-item campuran membuktikan SKU pagar, SKU berstrip berangka, dan SKU yang sama persis tanpa pagar terbaca sebagai tiga item berbeda dengan qty dan harga masing-masing. Kunci anti dobel adalah nomor order marketplace ditambah SKU apa adanya, jadi tanda pagar ikut utuh dan SKU yang hanya berbeda tanda pagar menghasilkan kunci berbeda dan dicatat terpisah, karena memang data berbeda.
+- Apps Script tidak berubah. Memperbarui cukup menimpa folder extension, memuat ulang sampai terbaca 0.2.12, menyegarkan tab All Orders, lalu sinkron rentang dengan tab sinkron tetap terlihat supaya order yang sebelumnya terlewat tercatat.
+
 ## 0.2.11, 21 Desember 2026
 
 - Order SKU huruf kapital berstrip tanpa angka yang masih dilewati di 0.2.9 dan 0.2.10 akhirnya ketemu sebab aslinya dari analisa langsung tab All Orders: urutan teks sel item adalah nama produk lengkap yang diakhiri SKU yang sama, SKU baris tersendiri, varian satu kali, Unit Price titik dua fullwidth, dua baris diskon, dan qty paling akhir sesudah diskon. Di layar qty tampil di kanan sejajar nama produk, tetapi urutan teksnya paling bawah sel. Parser sebelumnya hanya mencari qty beberapa baris sesudah Unit Price, jadi SKU bentuk lemah ditolak dan order dilewati kurang item.

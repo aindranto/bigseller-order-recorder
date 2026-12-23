@@ -1100,7 +1100,7 @@ test('qty menyatu, varian duplikat, nama terpotong: SKU huruf berstrip terbaca',
     qty: 2,
     unitPrice: 150000
   }]);
-  assert.equal(parser.PARSER_VERSION, '0.2.11');
+  assert.equal(parser.PARSER_VERSION, '0.2.12');
 });
 
 test('qty menyatu di baris SKU dan varian dikenali, teks dibersihkan', () => {
@@ -1230,4 +1230,149 @@ test('qty akhir item sebelumnya tidak dipinjam SKU lemah item berikutnya', () =>
   ].concat(tail));
   assert.deepEqual(tanpaNama.items.map((item) => [item.sku, item.qty]),
     [['ABC-DE-FGH', 2], ['JKL-MN-OPQ', 3]]);
+});
+
+test('SKU bertanda pagar: blok item terduplikasi digabung jadi satu item', () => {
+  // Urutan teks hasil analisa langsung tab All Orders 23 Des 2026:
+  // nama produk, SKU huruf pagar angka, varian, Unit Price
+  // fullwidth tanpa spasi, qty paling akhir, tanpa diskon, dan
+  // blok item yang sama muncul dua kali persis di teks sel.
+  const lines = fixtureLines('order-sku-pagar.html');
+  const blocks = parser.segmentLinesByBsMarker(lines);
+  assert.equal(blocks.length, 1);
+  const parsed = parser.parseOrderBlockSafe(blocks[0], { allowMissingPaid: true });
+  assert.equal(parsed.skipped, null);
+  assert.deepEqual(parsed.order.items, [{
+    sku: 'CONTOH#12345',
+    productName: 'Produk Contoh Pengisi Daya Nirkabel Magnetik 10000 mAh - Hitam',
+    variant: 'Emas',
+    qty: 1,
+    unitPrice: 450000
+  }]);
+  assert.equal(parsed.order.orderValue, 450000);
+  assert.equal(parser.PARSER_VERSION, '0.2.12');
+});
+
+test('SKU bertanda pagar: pagar posisi dan qty tetap berlaku', () => {
+  const base = [
+    'BS00SYN001021', 'Shopee: Toko Sintetis', 'Item details:',
+    'Produk Contoh Pengisi Daya'
+  ];
+  const tail = [
+    'Akhir Item details', 'SYNTHETIC12421',
+    'Paid 23 Dec 2026 10:00', 'Shopee-ID-J&T Express',
+    'Completed', 'Completed'
+  ];
+  // Satu baris sebelum Unit Price, tanpa varian.
+  const tanpaVarian = parser.parseOrderBlock(base.concat([
+    'CONTOH#12345', 'Unit Price：IDR450,000', '×2'
+  ], tail));
+  assert.deepEqual(tanpaVarian.items.map((item) => [item.sku, item.qty]),
+    [['CONTOH#12345', 2]]);
+
+  // Tiga baris sebelum Unit Price diterima hanya bila varian
+  // terduplikasi persis, sama seperti SKU lemah lain.
+  const varianDuplikat = parser.parseOrderBlock(base.concat([
+    'CONTOH#12345', 'Emas', 'Emas', 'Unit Price：IDR450,000', '×1'
+  ], tail));
+  assert.deepEqual(varianDuplikat.items.map((item) => [item.sku, item.qty]),
+    [['CONTOH#12345', 1]]);
+
+  // Tanpa qty terbaca, SKU berpagar tidak diterima.
+  const tanpaQty = parser.parseOrderBlockSafe(base.concat([
+    'CONTOH#12345', 'Emas', 'Unit Price：IDR450,000'
+  ], tail), { allowMissingPaid: true });
+  assert.equal(tanpaQty.order, null);
+  assert.match(tanpaQty.skipped.reason, /kurang: item/);
+
+  // Posisi salah, tiga baris sebelum Unit Price tanpa varian
+  // terduplikasi, tidak ditangkap walau qty terbaca.
+  const posisiSalah = parser.parseOrderBlockSafe(base.concat([
+    'CONTOH#12345', 'Emas', 'Catatan Kemasan',
+    'Unit Price：IDR450,000', '×1'
+  ], tail), { allowMissingPaid: true });
+  assert.equal(posisiSalah.order, null);
+  assert.match(posisiSalah.skipped.reason, /kurang: item/);
+
+  // Pagar di awal, pagar di akhir, pagar ganda, dan token tanpa
+  // angka bukan SKU.
+  for (const token of ['#CONTOH12345', 'CONTOH12345#', 'CONTOH##12345',
+    'CONTOH#SATU', '12345#67890']) {
+    const hasil = parser.parseOrderBlockSafe(base.concat([
+      token, 'Emas', 'Unit Price：IDR450,000', '×1'
+    ], tail), { allowMissingPaid: true });
+    assert.equal(hasil.order, null, token);
+    assert.match(hasil.skipped.reason, /kurang: item/, token);
+  }
+});
+
+test('SKU pagar tidak bentrok SKU bentuk lain dalam satu sel', () => {
+  // Multi-item campuran: SKU pagar, SKU berstrip berangka, dan
+  // SKU yang sama persis tanpa pagar. Ketiganya item berbeda,
+  // tidak ada yang menelan atau menggantikan yang lain, qty dan
+  // harga masing-masing tidak tertukar.
+  const order = parser.parseOrderBlock([
+    'BS00SYN001022', 'Shopee: Toko Sintetis', 'Item details:',
+    'Produk Contoh Pertama #Promo Besar', 'CONTOH#12345', 'Emas',
+    'Unit Price：IDR450,000', '×1',
+    'Produk Contoh Kedua', 'CONTOH-SKU-02', 'Putih',
+    'Unit Price：IDR100,000', '×2',
+    'Produk Contoh Ketiga', 'CONTOH12345', 'Hitam',
+    'Unit Price：IDR200,000', '×3',
+    'Akhir Item details', 'SYNTHETIC12422',
+    'Paid 23 Dec 2026 10:00', 'Shopee-ID-J&T Express',
+    'Completed', 'Completed'
+  ]);
+  assert.deepEqual(order.items, [
+    {
+      sku: 'CONTOH#12345',
+      productName: 'Produk Contoh Pertama #Promo Besar',
+      variant: 'Emas',
+      qty: 1,
+      unitPrice: 450000
+    },
+    {
+      sku: 'CONTOH-SKU-02',
+      productName: 'Produk Contoh Kedua',
+      variant: 'Putih',
+      qty: 2,
+      unitPrice: 100000
+    },
+    {
+      sku: 'CONTOH12345',
+      productName: 'Produk Contoh Ketiga',
+      variant: 'Hitam',
+      qty: 3,
+      unitPrice: 200000
+    }
+  ]);
+});
+
+test('nama produk berpagar tidak tertukar jadi SKU', () => {
+  // Nama produk memuat tanda pagar tetapi ber-spasi dan jauh dari
+  // Unit Price. SKU sebenarnya tetap yang di posisi SKU.
+  const order = parser.parseOrderBlock([
+    'BS00SYN001023', 'Shopee: Toko Sintetis', 'Item details:',
+    'Produk Contoh Edisi #1 Paling Laris', 'CONTOH-SKU-03', 'Hitam',
+    'Unit Price：IDR100,000', '×1',
+    'Akhir Item details', 'SYNTHETIC12423',
+    'Paid 23 Dec 2026 10:00', 'Shopee-ID-J&T Express',
+    'Completed', 'Completed'
+  ]);
+  assert.deepEqual(order.items.map((item) => [item.sku, item.productName]),
+    [['CONTOH-SKU-03', 'Produk Contoh Edisi #1 Paling Laris']]);
+
+  // Baris satu token berpagar di posisi nama produk, tiga baris
+  // sebelum Unit Price tanpa varian terduplikasi, tidak mengalahkan
+  // SKU sebenarnya di posisi SKU.
+  const tokenDiNama = parser.parseOrderBlock([
+    'BS00SYN001024', 'Shopee: Toko Sintetis', 'Item details:',
+    'PROMO#99999', 'CONTOH-SKU-04', 'Hitam',
+    'Unit Price：IDR100,000', '×1',
+    'Akhir Item details', 'SYNTHETIC12424',
+    'Paid 23 Dec 2026 10:00', 'Shopee-ID-J&T Express',
+    'Completed', 'Completed'
+  ]);
+  assert.deepEqual(tokenDiNama.items.map((item) => item.sku),
+    ['CONTOH-SKU-04']);
 });

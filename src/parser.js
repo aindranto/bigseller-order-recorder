@@ -56,6 +56,13 @@
  *   bukan hanya beberapa baris sesudah Unit Price. Pagar SKU lemah
  *   tetap posisi SKU sebelum Unit Price, dan qty satu item tidak
  *   dipakai ulang untuk item berikutnya.
+ * - Temuan 23 Desember 2026: SKU bertanda pagar bentuk huruf pagar
+ *   angka, misalnya CONTOH#12345, dengan urutan sel nama produk,
+ *   SKU, varian, Unit Price, qty paling akhir, tanpa diskon. Teks
+ *   selnya juga memuat blok item yang sama terduplikasi lebih dari
+ *   sekali walau tampilannya satu item. SKU berpagar dikenali
+ *   dengan pagar posisi dan qty yang sama seperti bentuk lemah
+ *   lain, dan blok terduplikasi digabung jadi satu item per SKU.
  *   Order tanpa Paid disaring keluar sebelum
  *   validasi kelengkapan pada mode allowMissingPaid, jadi order
  *   belum dibayar tidak dilaporkan tidak lengkap.
@@ -74,7 +81,7 @@
   // worker membandingkan versi ini dengan versi manifest dan
   // berhenti dengan pesan menyegarkan tab bila berbeda. Naikkan
   // bersama versi manifest dan package.json.
-  var PARSER_VERSION = '0.2.11';
+  var PARSER_VERSION = '0.2.12';
 
   var MARKETPLACES = ['Shopee', 'TikTok', 'Tokopedia', 'Lazada', 'Blibli'];
 
@@ -761,6 +768,39 @@
     return components.join(' + ');
   }
 
+  /*
+   * Skor SKU bertanda pagar, misalnya CONTOH#12345 (temuan lapangan
+   * 23 Desember 2026, order Completed dilewati kurang item karena
+   * tanda pagar ditolak semua pola SKU). Bentuknya ketat: tepat
+   * satu tanda pagar di antara dua segmen alfanumerik, tiap segmen
+   * 2 sampai 20 karakter, total maksimal 40, dan keseluruhan token
+   * memuat huruf sekaligus angka. Pagar di awal atau akhir dan
+   * pagar ganda gugur oleh pola itu sendiri. Nama produk yang
+   * kebetulan berpagar tidak tertangkap: nama produk ber-spasi
+   * tidak cocok pola satu token ini, dan pemakai membatasi
+   * kandidat ke posisi SKU persis, satu atau dua baris sebelum
+   * Unit Price atau tiga baris bila varian terduplikasi persis,
+   * dengan qty terbaca di segmen item yang sama. Segmen kurir,
+   * marketplace, status, dan kata varian ditolak seperti bentuk
+   * lemah lain.
+   */
+  function hashSkuScore(line) {
+    if (!line || line.length > 40) return 0;
+    var m = line.match(/^([A-Za-z0-9]{2,20})#([A-Za-z0-9]{2,20})$/);
+    if (!m) return 0;
+    if (!/[A-Za-z]/.test(line) || !/\d/.test(line)) return 0;
+    if (/^BS[0-9A-Z]*$/i.test(m[1])) return 0;
+    if (isShippingLine(line)) return 0;
+    var segments = [m[1].toUpperCase(), m[2].toUpperCase()];
+    for (var i = 0; i < segments.length; i++) {
+      if (NON_SKU_SEGMENTS.indexOf(segments[i]) !== -1) return 0;
+      if (MARKETPLACES.some(function (name) {
+        return name.toUpperCase() === segments[i];
+      })) return 0;
+    }
+    return 46;
+  }
+
   function isItemBoundaryLine(line) {
     return line === ITEM_DETAILS_START || line === ITEM_DETAILS_END ||
       /^Order Value\s*[:：]/i.test(line) ||
@@ -800,7 +840,7 @@
     var usedIndexes = {};
     lines.forEach(function (line, index) {
       var m = line.match(/^SKU\s*:\s*(\S+(?: \S+){0,2})$/i) ||
-        line.match(/\bSKU\s*:\s*([A-Za-z0-9][A-Za-z0-9.\-_]*)/i);
+        line.match(/\bSKU\s*:\s*([A-Za-z0-9][A-Za-z0-9.\-_#]*)/i);
       if (m && m[1].length > 40) m = null;
       if (m) {
         found.push({ index: index, sku: m[1] });
@@ -877,14 +917,15 @@
             ? stripTrailingQty(lines[index - 1]) : '';
           var aboveIsSkuLike = bareSkuScore(above) || weakSkuScore(above) ||
             spacedSkuScore(above) || hyphenSpacedSkuScore(above) ||
-            bundleSkuCanonical(above);
+            bundleSkuCanonical(above) || hashSkuScore(above);
           if (d >= 2 || !aboveIsSkuLike) {
             var bundle = bundleSkuCanonical(line);
             if (bundle) {
               score = 48;
               skuValue = bundle;
             } else {
-              score = hyphenSpacedSkuScore(line) || weakSkuScore(line);
+              score = hyphenSpacedSkuScore(line) || hashSkuScore(line) ||
+                weakSkuScore(line);
             }
           }
         }
@@ -1002,6 +1043,7 @@
       if (weakHyphenSkuScore(line)) continue;
       if (hyphenSpacedSkuScore(line)) continue;
       if (bundleSkuCanonical(line)) continue;
+      if (hashSkuScore(line)) continue;
       // Nama terpotong berelipsis adalah duplikat versi lengkapnya.
       // Bila versi lengkapnya tidak tampil, baris ini tetap awal
       // segmen item supaya qty di sekitarnya ikut terbaca.
@@ -1060,6 +1102,7 @@
         !isItemBoundaryLine(after) && bareSkuScore(after) < 35 &&
         !spacedSkuScore(after) && !weakHyphenSkuScore(after) &&
         !hyphenSpacedSkuScore(after) && !bundleSkuCanonical(after) &&
+        !hashSkuScore(after) &&
         after.length <= 60) {
       return cleanVariant(after);
     }

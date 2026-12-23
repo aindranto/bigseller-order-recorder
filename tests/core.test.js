@@ -243,11 +243,30 @@ test('order tidak lengkap dilewati, order lengkap tetap dicatat', async () => {
 });
 
 test('versi parser beda berhenti dengan pesan menyegarkan tab', () => {
-  assert.equal(core.parserVersionError('0.2.11', '0.2.11'), null);
-  const beda = core.parserVersionError('0.2.10', '0.2.11');
-  assert.match(beda, /parser versi 0\.2\.10/);
-  assert.match(beda, /extension versi 0\.2\.11/);
+  assert.equal(core.parserVersionError('0.2.12', '0.2.12'), null);
+  const beda = core.parserVersionError('0.2.11', '0.2.12');
+  assert.match(beda, /parser versi 0\.2\.11/);
+  assert.match(beda, /extension versi 0\.2\.12/);
   assert.match(beda, /Segarkan tab All Orders/);
-  assert.match(core.parserVersionError('', '0.2.11'), /Segarkan tab/);
-  assert.match(core.parserVersionError(undefined, '0.2.11'), /Segarkan tab/);
+  assert.match(core.parserVersionError('', '0.2.12'), /Segarkan tab/);
+  assert.match(core.parserVersionError(undefined, '0.2.12'), /Segarkan tab/);
+});
+
+test('kunci anti dobel SKU pagar utuh, beda pagar beda kunci', () => {
+  // Kunci adalah nomor order marketplace ditambah SKU apa adanya,
+  // jadi tanda pagar ikut utuh dan SKU yang hanya beda pagar
+  // menghasilkan kunci berbeda, tidak saling menelan.
+  const orderPagar = {
+    orderNoMarketplace: 'SYNTHETIC12420',
+    items: [
+      { sku: 'CONTOH#12345' },
+      { sku: 'CONTOH12345' },
+      { sku: 'CONTOH-SKU-02' }
+    ]
+  };
+  assert.deepEqual(core.allKeys([orderPagar]), [
+    'SYNTHETIC12420|CONTOH#12345',
+    'SYNTHETIC12420|CONTOH12345',
+    'SYNTHETIC12420|CONTOH-SKU-02'
+  ]);
 });
