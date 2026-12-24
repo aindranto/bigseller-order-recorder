@@ -1,5 +1,12 @@
 # Catatan Versi
 
+## Pemantau ntfy terpisah 0.1.0, 24 Desember 2026
+
+- Apps Script pemantau order baru ke ntfy ditambahkan sebagai proyek terpisah di folder `apps-script-pemantau/`, berdiri sendiri dan tidak mengubah Apps Script pencatat maupun extension, yang tetap versi 0.2.12. Deployment, token, dan alamat `/exec` pencatat tidak berubah.
+- Pemantau berjalan dengan pemicu waktu tiap 1 menit pada jam kerja Asia/Jakarta, bawaannya 08:00 sampai 16:30, membaca tab Rekap Semua Akun berdasarkan nama header kolom. Jalan pertama jadi patokan awal tanpa notifikasi. Hanya kunci nomor order ditambah SKU yang baru terlihat dengan Tanggal Bayar hari ini atau kemarin yang dinotifikasi, satu pesan per order dan multi-SKU digabung, jadi order lama hasil sinkron rentang dan update status tidak berisik.
+- Ingatan kunci disimpan di tab tersembunyi Pemantau Kunci pada dokumen yang sama, bukan Script Properties yang batas ukurannya kecil. Riwayat kirim ditulis ke tab Riwayat Notifikasi. Kegagalan kirim dicatat dan tidak diulang supaya tidak banjir. Paling banyak 10 notifikasi per jalan, kelebihannya diringkas satu pesan.
+- Pengaturan lewat Script Properties proyek pemantau: `SPREADSHEET_ID` dan `NTFY_TOPIC` wajib, `NTFY_SERVER`, `JAM_MULAI`, dan `JAM_SELESAI` boleh kosong. Properti wajib kosong membuat pemantau berhenti diam-diam tanpa mengganggu pencatatan. Panduan pemasangan langkah demi langkah ada di `apps-script-pemantau/README.md`, termasuk fungsi `ujiNotifikasi`, `pasangPemicu`, dan `resetPatokan`.
+
 ## 0.2.12, 23 Desember 2026
 
 - SKU bertanda pagar bentuk huruf pagar angka, misalnya CONTOH#12345, sekarang terbaca. Temuan lapangan: sinkron rentang 21 Desember 2026 melewati satu order Completed karena kurang item, dan analisa langsung tab All Orders 23 Desember 2026 menunjukkan urutan teks sel itemnya nama produk, SKU bertanda pagar, varian, Unit Price titik dua fullwidth tanpa spasi, lalu qty paling akhir, tanpa baris diskon. Tanda pagar sebelumnya ditolak semua pola SKU, jadi itemnya dianggap tidak ada.
